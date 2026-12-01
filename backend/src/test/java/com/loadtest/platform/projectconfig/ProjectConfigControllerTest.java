@@ -1,5 +1,9 @@
 package com.loadtest.platform.projectconfig;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -7,6 +11,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.loadtest.platform.ssh.SshCommandResult;
+import com.loadtest.platform.ssh.SshCommandRunner;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -14,6 +20,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import org.apache.sshd.server.SshServer;
@@ -23,6 +30,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -46,6 +54,9 @@ class ProjectConfigControllerTest {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @SpyBean
+    private SshCommandRunner sshCommandRunner;
 
     @TempDir
     private Path tempDir;
@@ -272,21 +283,29 @@ class ProjectConfigControllerTest {
     }
 
     @Test
-    void listsJmxFilesFromConfiguredScriptDirectory() throws Exception {
+    void listsJmxFilesFromJMeterHostAndDistinguishesEmptyOrUnreadableDirectory() throws Exception {
         Long projectId = createProject();
-        Path scriptDir = tempDir.resolve("scripts");
-        Files.createDirectories(scriptDir);
-        Files.writeString(scriptDir.resolve("checkout.jmx"), "<jmeterTestPlan />");
-        Files.writeString(scriptDir.resolve("order_query.jmx"), "<jmeterTestPlan />");
-        Files.writeString(scriptDir.resolve("readme.txt"), "ignore");
-        Files.createDirectories(scriptDir.resolve("nested.jmx"));
-        upsertJMeterServer(projectId, scriptDir);
+        upsertJMeterServer(projectId, "/opt/jmeter/test scripts");
+        doReturn(
+                SshCommandResult.builder().exitCode(0).stdout("order_query.JMX\0checkout flow.jmx\0").build(),
+                SshCommandResult.builder().exitCode(0).stdout("").build(),
+                SshCommandResult.builder().exitCode(1).stderr("permission denied").build()
+        ).when(sshCommandRunner).runWithPassword(
+                eq("10.0.0.10"), eq(22), eq("jmeter"), eq("encrypted-password"),
+                contains("'/opt/jmeter/test scripts'"), any(Duration.class)
+        );
 
         mockMvc.perform(get("/api/projects/{projectId}/jmx-files", projectId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(2))
-                .andExpect(jsonPath("$.data[0]").value("checkout.jmx"))
-                .andExpect(jsonPath("$.data[1]").value("order_query.jmx"));
+                .andExpect(jsonPath("$.data[0]").value("checkout flow.jmx"))
+                .andExpect(jsonPath("$.data[1]").value("order_query.JMX"));
+        mockMvc.perform(get("/api/projects/{projectId}/jmx-files", projectId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isEmpty());
+        mockMvc.perform(get("/api/projects/{projectId}/jmx-files", projectId))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("无法读取 JMeter 脚本目录，请检查目录路径和 SSH 用户权限。"));
     }
 
     private ResultActions testDatasource(Long projectId, String type, Map<String, String> config) throws Exception {
@@ -339,8 +358,7 @@ class ProjectConfigControllerTest {
         return Long.parseLong(response.substring(start, end));
     }
 
-    private void upsertJMeterServer(Long projectId, Path scriptDir) throws Exception {
-        String escapedScriptDir = scriptDir.toAbsolutePath().toString().replace("\\", "\\\\");
+    private void upsertJMeterServer(Long projectId, String scriptDir) throws Exception {
         String body = """
                 {
                   "name": "jmeter-01",
@@ -354,7 +372,7 @@ class ProjectConfigControllerTest {
                   "resultDir": "/opt/jmeter/results",
                   "logDir": "/opt/jmeter/logs"
                 }
-                """.formatted(escapedScriptDir);
+                """.formatted(scriptDir);
         mockMvc.perform(put("/api/projects/{projectId}/jmeter-server", projectId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))

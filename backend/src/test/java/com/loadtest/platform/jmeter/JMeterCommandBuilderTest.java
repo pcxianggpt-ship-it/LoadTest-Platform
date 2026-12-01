@@ -16,7 +16,7 @@ class JMeterCommandBuilderTest {
         JMeterCommand command = new JMeterCommandBuilder().build(server, step, 123L);
 
         assertThat(command.getCommand()).contains("/opt/apache-jmeter/bin/jmeter -n");
-        assertThat(command.getCommand()).contains("-t /opt/jmeter/scripts/order_query.jmx");
+        assertThat(command.getCommand()).contains("-t '/opt/jmeter/scripts/order_query.jmx'");
         assertThat(command.getCommand()).contains("-Jthreads=100");
         assertThat(command.getCommand()).contains("-Jduration=600");
         assertThat(command.getCommand()).contains("-Jramp_up=60");
@@ -47,10 +47,12 @@ class JMeterCommandBuilderTest {
         server.setLogDir("/opt/jmeter/logs/");
         server.setResultDir("/opt/jmeter/results/");
 
-        JMeterCommand command = new JMeterCommandBuilder().build(server, step(true), 789L);
+        TestTaskStep step = step(true);
+        step.setJmxFile("order's flow.JMX");
+        JMeterCommand command = new JMeterCommandBuilder().build(server, step, 789L);
 
         assertThat(command.getCommand()).contains("/opt/apache-jmeter/bin/jmeter");
-        assertThat(command.getCommand()).contains("-t /opt/jmeter/scripts/order_query.jmx");
+        assertThat(command.getCommand()).contains("-t '/opt/jmeter/scripts/order'\"'\"'s flow.JMX'");
         assertThat(command.getCommand()).contains("-j /opt/jmeter/logs/execution_789_step_1.log");
         assertThat(command.getCommand()).contains("-l /opt/jmeter/results/execution_789_step_1.jtl");
     }

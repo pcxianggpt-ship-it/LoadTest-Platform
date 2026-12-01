@@ -1,6 +1,7 @@
 package com.loadtest.platform.jmeter;
 
 import com.loadtest.platform.projectconfig.JMeterServer;
+import com.loadtest.platform.ssh.SshCommandRunner;
 import com.loadtest.platform.task.TestTaskStep;
 import org.springframework.stereotype.Component;
 
@@ -16,7 +17,7 @@ public class JMeterCommandBuilder {
         StringBuilder command = new StringBuilder()
                 .append(jmeterBinary)
                 .append(" -n")
-                .append(" -t ").append(jmxPath)
+                .append(" -t ").append(SshCommandRunner.quoteArgument(jmxPath))
                 .append(" -Jthreads=").append(step.getThreads())
                 .append(" -Jduration=").append(step.getDurationSeconds())
                 .append(" -Jramp_up=").append(step.getRampUpSeconds())

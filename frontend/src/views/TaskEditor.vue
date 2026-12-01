@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import { isAxiosError } from "axios";
 import { ElMessage } from "element-plus";
 import { computed, onMounted, reactive, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { listJmxFiles } from "../api/config";
 import { listCleanupPlans, type CleanupPlan } from "../api/cleanup";
+import type { ApiResponse } from "../api/http";
 import { createTask, getTask, updateTask, type TaskPayload } from "../api/tasks";
 
 const route = useRoute();
@@ -13,6 +15,7 @@ const taskId = computed(() => Number(route.params.taskId));
 const isEditing = computed(() => Number.isFinite(taskId.value) && taskId.value > 0);
 const projectId = ref<number>();
 const jmxFiles = ref<string[]>([]);
+const jmxFilesError = ref("");
 const cleanupPlans = ref<CleanupPlan[]>([]);
 const loadingJmxFiles = ref(false);
 const loadingCleanupPlans = ref(false);
@@ -41,15 +44,18 @@ async function loadJmxFiles() {
     return;
   }
   loadingJmxFiles.value = true;
+  jmxFilesError.value = "";
   try {
     jmxFiles.value = await listJmxFiles(projectId.value);
     if (!jmxFiles.value.includes(form.jmxFile)) {
       form.jmxFile = "";
     }
-  } catch {
+  } catch (error) {
     jmxFiles.value = [];
     form.jmxFile = "";
-    ElMessage.warning("请先在项目管理中配置 JMeter 脚本目录");
+    const response = isAxiosError<ApiResponse<string[]>>(error) ? error.response : undefined;
+    jmxFilesError.value = (response?.status === 400 || response?.status === 404 ? response.data.message : "")
+      || "加载 JMX 文件失败，请检查 JMeter 服务器连接后重试。";
   } finally {
     loadingJmxFiles.value = false;
   }
@@ -106,7 +112,7 @@ function buildPayload(): TaskPayload {
     cleanupPlanId: form.cleanupPlanId,
     step: {
       stepName: form.stepName.trim() || form.name.trim(),
-      jmxFile: form.jmxFile.trim(),
+      jmxFile: form.jmxFile,
       threads: form.threads,
       durationSeconds: form.durationSeconds,
       rampUpSeconds: form.rampUpSeconds,
@@ -125,7 +131,7 @@ async function submitTask() {
     ElMessage.warning("脚本目录下没有可选的 JMX 文件");
     return;
   }
-  if (!form.name.trim() || !form.jmxFile.trim()) {
+  if (!form.name.trim() || !form.jmxFile) {
     ElMessage.warning("请填写任务名称和 JMX 文件");
     return;
   }
@@ -170,12 +176,12 @@ onMounted(async () => {
         </el-select>
       </el-form-item>
       <el-form-item label="步骤名称"><el-input v-model="form.stepName" /></el-form-item>
-      <el-form-item label="JMX 文件" required>
+      <el-form-item label="JMX 文件" :error="jmxFilesError" required>
         <el-select
           v-model="form.jmxFile"
           :loading="loadingJmxFiles"
           :disabled="loadingJmxFiles || jmxFiles.length === 0"
-          placeholder="请选择脚本目录中的 JMX 文件"
+          :placeholder="!loadingJmxFiles && !jmxFilesError && jmxFiles.length === 0 ? 'JMeter 服务器的脚本目录中没有 JMX 文件' : '请选择 JMeter 服务器上的 JMX 文件'"
           filterable
         >
           <el-option v-for="file in jmxFiles" :key="file" :label="file" :value="file" />

@@ -83,6 +83,10 @@ public class SshCommandRunner {
     }
 
     String toLoginShellCommand(String command) {
-        return "bash -lc '" + command.replace("'", "'\"'\"'") + "'";
+        return "bash -lc " + quoteArgument(command);
+    }
+
+    public static String quoteArgument(String value) {
+        return "'" + value.replace("'", "'\"'\"'") + "'";
     }
 }

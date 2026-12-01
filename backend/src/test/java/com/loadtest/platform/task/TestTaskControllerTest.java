@@ -43,7 +43,7 @@ class TestTaskControllerTest {
                   "defaultSaveJtl": false,
                   "step": {
                     "stepName": "订单查询",
-                    "jmxFile": "order_query.jmx",
+                    "jmxFile": "order query.JMX",
                     "threads": 100,
                     "durationSeconds": 600,
                     "rampUpSeconds": 60,
@@ -58,7 +58,7 @@ class TestTaskControllerTest {
                         .content(body))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.name").value("订单查询压测"))
-                .andExpect(jsonPath("$.data.steps[0].jmxFile").value("order_query.jmx"))
+                .andExpect(jsonPath("$.data.steps[0].jmxFile").value("order query.JMX"))
                 .andExpect(jsonPath("$.data.steps[0].threads").value(100))
                 .andReturn()
                 .getResponse()
@@ -73,6 +73,7 @@ class TestTaskControllerTest {
         mockMvc.perform(get("/api/tasks/{taskId}", taskId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.name").value("订单查询压测"))
+                .andExpect(jsonPath("$.data.steps[0].jmxFile").value("order query.JMX"))
                 .andExpect(jsonPath("$.data.steps[0].durationSeconds").value(600));
     }
 

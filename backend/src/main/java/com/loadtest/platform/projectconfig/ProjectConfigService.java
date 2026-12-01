@@ -3,15 +3,14 @@ package com.loadtest.platform.projectconfig;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.loadtest.platform.common.NotFoundException;
 import com.loadtest.platform.project.ProjectMapper;
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import com.loadtest.platform.ssh.SshCommandResult;
+import com.loadtest.platform.ssh.SshCommandRunner;
+import java.time.Duration;
 import java.time.OffsetDateTime;
-import java.util.Comparator;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
-import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,6 +25,7 @@ public class ProjectConfigService {
     private final JMeterServerMapper jMeterServerMapper;
     private final ProjectDatasourceMapper projectDatasourceMapper;
     private final ProjectConnectionTester connectionTester;
+    private final SshCommandRunner sshCommandRunner;
 
     @Transactional
     public JMeterServerResponse upsertJMeterServer(Long projectId, JMeterServerRequest request) {
@@ -87,22 +87,29 @@ public class ProjectConfigService {
         ensureProjectExists(projectId);
         JMeterServer server = findJMeterServer(projectId);
         if (server == null) {
-            throw new NotFoundException("jmeter server not found");
+            throw new NotFoundException("请先在项目管理中配置 JMeter 服务器。");
         }
-        Path scriptDir = Path.of(server.getScriptDir());
-        if (!Files.isDirectory(scriptDir)) {
-            return List.of();
+        if (!"password".equals(server.getSshAuthType())) {
+            throw new IllegalArgumentException("请选择 JMeter 服务器的 SSH 密码认证。");
         }
-        try (Stream<Path> files = Files.list(scriptDir)) {
-            return files
-                    .filter(Files::isRegularFile)
-                    .map(path -> path.getFileName().toString())
-                    .filter(fileName -> fileName.toLowerCase().endsWith(".jmx"))
-                    .sorted(Comparator.naturalOrder())
-                    .toList();
-        } catch (IOException exception) {
-            throw new IllegalArgumentException("failed to read jmx script directory");
+        String command = "CDPATH= cd -- " + SshCommandRunner.quoteArgument(server.getScriptDir())
+                + " >/dev/null && find -L . -mindepth 1 -maxdepth 1 -type f -iname '*.jmx' -printf '%f\\0'";
+        SshCommandResult result;
+        try {
+            result = sshCommandRunner.runWithPassword(
+                    server.getHost(), server.getSshPort(), server.getSshUsername(),
+                    server.getSshPasswordEncrypted(), command, Duration.ofSeconds(5)
+            );
+        } catch (Exception exception) {
+            throw new IllegalArgumentException("无法通过 SSH 连接 JMeter 服务器，请检查主机、端口和凭据。");
         }
+        if (result.getExitCode() != 0) {
+            throw new IllegalArgumentException("无法读取 JMeter 脚本目录，请检查目录路径和 SSH 用户权限。");
+        }
+        return Arrays.stream(result.getStdout().split("\0"))
+                .filter(fileName -> !fileName.isEmpty())
+                .sorted()
+                .toList();
     }
 
     @Transactional
