@@ -41,6 +41,7 @@ class TestTaskControllerTest {
                   "name": "订单查询压测",
                   "description": "验证订单查询接口",
                   "defaultSaveJtl": false,
+                  "deploymentScale": {"namespace": "test", "name": "customer", "replicas": 8},
                   "step": {
                     "stepName": "订单查询",
                     "jmxFile": "order query.JMX",
@@ -74,6 +75,9 @@ class TestTaskControllerTest {
         mockMvc.perform(get("/api/tasks/{taskId}", taskId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.name").value("订单查询压测"))
+                .andExpect(jsonPath("$.data.deploymentScale.namespace").value("test"))
+                .andExpect(jsonPath("$.data.deploymentScale.name").value("customer"))
+                .andExpect(jsonPath("$.data.deploymentScale.replicas").value(8))
                 .andExpect(jsonPath("$.data.steps[0].jmxFile").value("order query.JMX"))
                 .andExpect(jsonPath("$.data.steps[0].durationSeconds").value(600))
                 .andExpect(jsonPath("$.data.steps[0].rampUpCount").value(3));
@@ -184,6 +188,29 @@ class TestTaskControllerTest {
     }
 
     @Test
+    void rejectsFractionalDeploymentReplicas() throws Exception {
+        Long projectId = createProject();
+        String body = """
+                {
+                  "name": "订单查询压测",
+                  "deploymentScale": {"namespace": "test", "name": "customer", "replicas": 7.5},
+                  "step": {
+                    "stepName": "订单查询",
+                    "jmxFile": "order_query.jmx",
+                    "threads": 100,
+                    "durationSeconds": 600,
+                    "rampUpSeconds": 60
+                  }
+                }
+                """;
+
+        mockMvc.perform(post("/api/projects/{projectId}/tasks", projectId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void returnsNotFoundWhenProjectDoesNotExist() throws Exception {
         String body = """
                 {
@@ -227,6 +254,7 @@ class TestTaskControllerTest {
                   "name": "订单查询压测-编辑",
                   "description": "更新后的任务说明",
                   "defaultSaveJtl": true,
+                  "deploymentScale": {"namespace": "test", "name": "customer", "replicas": 0},
                   "step": {
                     "stepName": "订单查询-编辑",
                     "jmxFile": "checkout.jmx",
@@ -247,6 +275,7 @@ class TestTaskControllerTest {
                 .andExpect(jsonPath("$.data.name").value("订单查询压测-编辑"))
                 .andExpect(jsonPath("$.data.description").value("更新后的任务说明"))
                 .andExpect(jsonPath("$.data.defaultSaveJtl").value(true))
+                .andExpect(jsonPath("$.data.deploymentScale.replicas").value(0))
                 .andExpect(jsonPath("$.data.steps[0].stepName").value("订单查询-编辑"))
                 .andExpect(jsonPath("$.data.steps[0].jmxFile").value("checkout.jmx"))
                 .andExpect(jsonPath("$.data.steps[0].threads").value(200))
@@ -267,8 +296,10 @@ class TestTaskControllerTest {
 
         mockMvc.perform(put("/api/tasks/{taskId}", taskId)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(body.replace("\"rampUpCount\": 5", "\"rampUpCount\": null")))
+                        .content(body.replace("\"rampUpCount\": 5", "\"rampUpCount\": null")
+                                .replace("{\"namespace\": \"test\", \"name\": \"customer\", \"replicas\": 0}", "null")))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.deploymentScale").doesNotExist())
                 .andExpect(jsonPath("$.data.steps[0].rampUpCount").doesNotExist());
     }
 

@@ -29,6 +29,7 @@ public class TestTaskService {
         task.setDescription(request.getDescription());
         task.setDefaultSaveJtl(Boolean.TRUE.equals(request.getDefaultSaveJtl()));
         task.setCleanupPlanId(request.getCleanupPlanId());
+        task.setDeploymentScale(request.getDeploymentScale());
         task.setStatus("active");
         task.setCreatedAt(now);
         task.setUpdatedAt(now);
@@ -85,6 +86,7 @@ public class TestTaskService {
         task.setDescription(request.getDescription());
         task.setDefaultSaveJtl(Boolean.TRUE.equals(request.getDefaultSaveJtl()));
         task.setCleanupPlanId(request.getCleanupPlanId());
+        task.setDeploymentScale(request.getDeploymentScale());
         task.setUpdatedAt(now);
         testTaskMapper.updateById(task);
 

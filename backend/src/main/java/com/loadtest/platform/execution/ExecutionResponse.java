@@ -1,5 +1,6 @@
 package com.loadtest.platform.execution;
 
+import com.loadtest.platform.kubernetes.DeploymentScale;
 import lombok.Builder;
 import lombok.Data;
 
@@ -13,6 +14,7 @@ public class ExecutionResponse {
     private String executionName;
     private String triggerType;
     private String scheduledAt;
+    private DeploymentScale deploymentScale;
     private String status;
     private String startedAt;
     private String endedAt;
@@ -36,6 +38,7 @@ public class ExecutionResponse {
                 .executionName(execution.getExecutionName())
                 .triggerType(execution.getTriggerType())
                 .scheduledAt(execution.getScheduledAt())
+                .deploymentScale(execution.getDeploymentScale())
                 .status(execution.getStatus())
                 .startedAt(execution.getStartedAt())
                 .endedAt(execution.getEndedAt())

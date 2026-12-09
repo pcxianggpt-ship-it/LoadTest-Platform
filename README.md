@@ -60,3 +60,16 @@ java -jar backend/target/loadtest-platform-backend-0.1.0-SNAPSHOT.jar
 ```
 
 新增前端页面路由时，同步更新 `FrontendWebConfig` 中的页面路由映射。
+
+## 压测前调整 Kubernetes Deployment 副本
+
+在后端主机安装 `kubectl`，并让后端进程能读取指定的 kubeconfig。设置环境变量
+`LOADTEST_KUBERNETES_KUBECONFIG` 为该文件的绝对路径。若要指定其中的集群上下文，再设置
+`LOADTEST_KUBERNETES_CONTEXT`。kubeconfig 使用的 Kubernetes 身份需要在目标命名空间读取对应的
+`deployments`，并有权读取和调整 `deployments/scale`。
+
+在任务管理中打开「执行前调整副本」，填写命名空间、Deployment 名称和副本数。例如为「交易 1」填写
+`test`、`customer` 和 `8`。创建手动或定时执行时，执行记录会保存这次使用的副本目标。平台在启动 JMeter
+前调整副本，并等待目标副本都可用。调整失败或等待超过 5 分钟时，在执行状态中查看失败原因。
+
+调整后的副本数保留在 Kubernetes 中。需要切换规模时，下一条任务可以设置新的目标副本数。

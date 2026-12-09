@@ -12,6 +12,7 @@ const statusMap: Record<string, { label: string; type: "success" | "warning" | "
   skipped: { label: "已跳过", type: "info" },
   pending: { label: "等待中", type: "info" },
   scheduled: { label: "已定时", type: "info" },
+  preparing: { label: "准备副本", type: "warning" },
   running: { label: "运行中", type: "warning" },
   success: { label: "成功", type: "success" },
   partial_success: { label: "部分成功", type: "warning" },

@@ -1,4 +1,5 @@
 import { http, type ApiResponse } from "./http";
+import type { DeploymentScale } from "./tasks";
 
 export interface TestExecution {
   id: number;
@@ -7,6 +8,7 @@ export interface TestExecution {
   executionName: string;
   triggerType: string;
   scheduledAt?: string;
+  deploymentScale?: DeploymentScale | null;
   status: string;
   startedAt?: string;
   endedAt?: string;

@@ -15,7 +15,7 @@ import {
 } from "../api/executions";
 import { listProjects, type Project } from "../api/projects";
 import { generateResult } from "../api/results";
-import { listTasks, type TestTask } from "../api/tasks";
+import { listTasks, type DeploymentScale, type TestTask } from "../api/tasks";
 import StatusTag from "../components/StatusTag.vue";
 import { resolveProjectId, setCurrentProjectId } from "../stores/currentProject";
 import { formatDisplayDateTime, minutesFromSeconds } from "../utils/dateTime";
@@ -37,6 +37,10 @@ const resultForm = reactive({ name: "" });
 const editForm = reactive({ executionName: "", remark: "" });
 const scheduledAt = ref<Date>();
 let initialized = false;
+
+const selectedDeploymentScale = computed(() =>
+  tasks.value.find((task) => task.id === selectedTaskId.value)?.deploymentScale
+);
 
 const executionRows = computed(() =>
   executions.value.map((item) => ({
@@ -221,7 +225,7 @@ async function submitResult() {
 }
 
 function canCancel(status: string) {
-  return status === "scheduled" || status === "pending";
+  return status === "scheduled" || status === "pending" || status === "preparing";
 }
 
 function canStop(status: string) {
@@ -233,6 +237,10 @@ function cleanupStatusTip(row: TestExecution) {
     return row.cleanupErrorMessage;
   }
   return row.cleanupStatus === "none" ? "执行完成后才会产生清理状态" : "";
+}
+
+function deploymentScaleText(deployment: DeploymentScale) {
+  return `${deployment.namespace}/${deployment.name} · ${deployment.replicas} 个副本`;
 }
 
 watch(selectedProjectId, (projectId) => {
@@ -281,6 +289,7 @@ onMounted(async () => {
       </el-select>
       <el-button type="primary" @click="runNow">立即执行</el-button>
       <el-button @click="openScheduleDialog">定时执行</el-button>
+      <span v-if="selectedDeploymentScale">执行前调整 {{ deploymentScaleText(selectedDeploymentScale) }}</span>
     </div>
 
     <el-table :data="executionRows" border stripe :default-sort="{ prop: 'sortTime', order: 'descending' }">
@@ -290,7 +299,14 @@ onMounted(async () => {
       </el-table-column>
       <el-table-column prop="triggerType" label="触发方式" width="110" sortable />
       <el-table-column prop="status" label="状态" width="120" sortable>
-        <template #default="{ row }"><StatusTag :status="row.status" /></template>
+        <template #default="{ row }">
+          <el-tooltip :disabled="!row.errorMessage" :content="row.errorMessage" placement="top">
+            <span><StatusTag :status="row.status" /></span>
+          </el-tooltip>
+        </template>
+      </el-table-column>
+      <el-table-column label="Deployment 副本" min-width="190" show-overflow-tooltip>
+        <template #default="{ row }">{{ row.deploymentScale ? deploymentScaleText(row.deploymentScale) : "-" }}</template>
       </el-table-column>
       <el-table-column prop="cleanupStatus" label="清理状态" width="130" sortable>
         <template #default="{ row }">

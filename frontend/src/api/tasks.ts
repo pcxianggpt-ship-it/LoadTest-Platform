@@ -1,5 +1,11 @@
 import { http, type ApiResponse } from "./http";
 
+export interface DeploymentScale {
+  namespace: string;
+  name: string;
+  replicas: number;
+}
+
 export interface TaskStep {
   id: number;
   taskId: number;
@@ -22,6 +28,7 @@ export interface TestTask {
   description?: string;
   defaultSaveJtl: boolean;
   cleanupPlanId?: number;
+  deploymentScale?: DeploymentScale | null;
   status: string;
   createdAt: string;
   updatedAt: string;
@@ -33,6 +40,7 @@ export interface TaskPayload {
   description?: string;
   defaultSaveJtl?: boolean;
   cleanupPlanId?: number;
+  deploymentScale?: DeploymentScale | null;
   step: {
     stepName: string;
     jmxFile: string;

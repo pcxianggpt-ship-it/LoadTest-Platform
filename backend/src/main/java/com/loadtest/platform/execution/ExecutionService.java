@@ -1,11 +1,14 @@
 package com.loadtest.platform.execution;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.loadtest.platform.cleanup.CleanupService;
 import com.loadtest.platform.cleanup.DeletionService;
 import com.loadtest.platform.common.NotFoundException;
 import com.loadtest.platform.jmeter.JMeterCommand;
 import com.loadtest.platform.jmeter.JMeterCommandBuilder;
+import com.loadtest.platform.kubernetes.DeploymentScale;
+import com.loadtest.platform.kubernetes.KubernetesDeploymentScaler;
 import com.loadtest.platform.projectconfig.JMeterServer;
 import com.loadtest.platform.projectconfig.JMeterServerMapper;
 import com.loadtest.platform.ssh.SshCommandResult;
@@ -25,6 +28,8 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class ExecutionService {
 
+    private static final Duration DEPLOYMENT_READY_TIMEOUT = Duration.ofMinutes(5);
+
     private final TestTaskMapper testTaskMapper;
     private final TestTaskStepMapper testTaskStepMapper;
     private final TestExecutionMapper testExecutionMapper;
@@ -34,6 +39,7 @@ public class ExecutionService {
     private final SshCommandRunner sshCommandRunner;
     private final DeletionService deletionService;
     private final CleanupService cleanupService;
+    private final KubernetesDeploymentScaler deploymentScaler;
 
     @Transactional
     public ExecutionResponse createManualExecution(Long taskId) {
@@ -83,12 +89,17 @@ public class ExecutionService {
     @Transactional
     public ExecutionResponse cancelExecution(Long executionId) {
         TestExecution execution = getExecutionOrThrow(executionId);
-        if (!List.of("scheduled", "pending").contains(execution.getStatus())) {
-            throw new IllegalArgumentException("only scheduled or pending execution can be cancelled");
+        if (!List.of("scheduled", "pending", "preparing").contains(execution.getStatus())) {
+            throw new IllegalArgumentException("只能取消尚未启动 JMeter 的执行。");
+        }
+        String now = OffsetDateTime.now().toString();
+        if (testExecutionMapper.update(null, executionStatusUpdate(execution)
+                .set(TestExecution::getStatus, "cancelled")
+                .set(TestExecution::getUpdatedAt, now)) == 0) {
+            throw new IllegalArgumentException("执行状态已变更，请刷新后重试。");
         }
         execution.setStatus("cancelled");
-        execution.setUpdatedAt(OffsetDateTime.now().toString());
-        testExecutionMapper.updateById(execution);
+        execution.setUpdatedAt(now);
         return ExecutionResponse.from(execution);
     }
 
@@ -140,9 +151,9 @@ public class ExecutionService {
             if (!isDue(execution.getScheduledAt(), now)) {
                 continue;
             }
-            execution.setStatus("pending");
-            execution.setUpdatedAt(now);
-            testExecutionMapper.updateById(execution);
+            testExecutionMapper.update(null, executionStatusUpdate(execution)
+                    .set(TestExecution::getStatus, "pending")
+                    .set(TestExecution::getUpdatedAt, now));
         }
     }
 
@@ -155,8 +166,8 @@ public class ExecutionService {
         }
     }
 
-    public void runOnePendingExecution() {
-        if (hasRunningExecution()) {
+    public synchronized void runOnePendingExecution() {
+        if (hasActiveExecution()) {
             return;
         }
         TestExecution execution = nextPendingExecution();
@@ -164,37 +175,85 @@ public class ExecutionService {
             return;
         }
 
-        String startedAt = OffsetDateTime.now().toString();
-        execution.setStatus("running");
-        execution.setStartedAt(startedAt);
-        execution.setUpdatedAt(startedAt);
-        testExecutionMapper.updateById(execution);
+        String nextStatus = execution.getDeploymentScale() == null ? "running" : "preparing";
+        if (moveExecutionTo(execution, nextStatus)) {
+            startClaimedExecution(execution);
+        }
+    }
 
+    public synchronized void checkRunningExecutions() {
+        List<TestExecution> activeExecutions = testExecutionMapper.selectList(new LambdaQueryWrapper<TestExecution>()
+                .in(TestExecution::getStatus, "preparing", "running")
+                .orderByAsc(TestExecution::getId));
+        for (TestExecution execution : activeExecutions) {
+            if ("preparing".equals(execution.getStatus())) {
+                checkDeploymentPreparation(execution);
+            } else {
+                checkRunningExecution(execution);
+            }
+        }
+    }
+
+    private boolean moveExecutionTo(TestExecution execution, String status) {
+        String now = OffsetDateTime.now().toString();
+        LambdaUpdateWrapper<TestExecution> update = executionStatusUpdate(execution)
+                .set(TestExecution::getStatus, status)
+                .set(TestExecution::getStartedAt, now)
+                .set(TestExecution::getUpdatedAt, now);
+        if ("pending".equals(execution.getStatus())) {
+            update.notExists("SELECT 1 FROM test_executions WHERE status IN ('preparing', 'running')");
+        }
+        if (testExecutionMapper.update(null, update) == 0) {
+            return false;
+        }
+        execution.setStatus(status);
+        execution.setStartedAt(now);
+        execution.setUpdatedAt(now);
+        return true;
+    }
+
+    private void startClaimedExecution(TestExecution execution) {
         try {
             JMeterServer server = getJMeterServerOrThrow(execution.getProjectId());
             List<TestTaskStep> steps = enabledSteps(execution.getTaskId());
             if (steps.isEmpty()) {
                 throw new IllegalStateException("task has no enabled steps");
             }
-            startStep(server, execution, steps.get(0));
+            if ("preparing".equals(execution.getStatus())) {
+                deploymentScaler.scale(execution.getDeploymentScale());
+            } else {
+                startStep(server, execution, steps.get(0));
+            }
         } catch (Exception exception) {
             finishExecution(execution, "failed", exception.getMessage());
         }
     }
 
-    public void checkRunningExecutions() {
-        List<TestExecution> runningExecutions = testExecutionMapper.selectList(new LambdaQueryWrapper<TestExecution>()
-                .eq(TestExecution::getStatus, "running")
-                .orderByAsc(TestExecution::getId));
-        for (TestExecution execution : runningExecutions) {
-            checkRunningExecution(execution);
+    private void checkDeploymentPreparation(TestExecution execution) {
+        DeploymentScale target = execution.getDeploymentScale();
+        try {
+            if (!OffsetDateTime.now().isBefore(OffsetDateTime.parse(execution.getStartedAt()).plus(DEPLOYMENT_READY_TIMEOUT))) {
+                throw new IllegalStateException("Deployment " + target.namespace() + "/" + target.name()
+                        + " 未在 " + DEPLOYMENT_READY_TIMEOUT.toMinutes() + " 分钟内达到 " + target.replicas() + " 个可用副本。");
+            }
+            if (deploymentScaler.isReady(target) && moveExecutionTo(execution, "running")) {
+                startClaimedExecution(execution);
+            }
+        } catch (Exception exception) {
+            finishExecution(execution, "failed", exception.getMessage());
         }
     }
 
-    private boolean hasRunningExecution() {
+    private boolean hasActiveExecution() {
         Long count = testExecutionMapper.selectCount(new LambdaQueryWrapper<TestExecution>()
-                .eq(TestExecution::getStatus, "running"));
+                .in(TestExecution::getStatus, "preparing", "running"));
         return count != null && count > 0;
+    }
+
+    private LambdaUpdateWrapper<TestExecution> executionStatusUpdate(TestExecution execution) {
+        return new LambdaUpdateWrapper<TestExecution>()
+                .eq(TestExecution::getId, execution.getId())
+                .eq(TestExecution::getStatus, execution.getStatus());
     }
 
     private TestExecution nextPendingExecution() {
@@ -482,13 +541,13 @@ public class ExecutionService {
 
     private void finishExecution(TestExecution execution, String status, String errorMessage) {
         String endedAt = OffsetDateTime.now().toString();
-        execution.setStatus(status);
-        execution.setEndedAt(endedAt);
-        execution.setDurationSeconds(durationSeconds(execution.getStartedAt(), endedAt));
-        execution.setErrorMessage(errorMessage);
-        execution.setUpdatedAt(endedAt);
-        testExecutionMapper.updateById(execution);
-        if ("success".equals(status)) {
+        int updated = testExecutionMapper.update(null, executionStatusUpdate(execution)
+                .set(TestExecution::getStatus, status)
+                .set(TestExecution::getEndedAt, endedAt)
+                .set(TestExecution::getDurationSeconds, durationSeconds(execution.getStartedAt(), endedAt))
+                .set(TestExecution::getErrorMessage, errorMessage)
+                .set(TestExecution::getUpdatedAt, endedAt));
+        if (updated > 0 && "success".equals(status)) {
             cleanupService.runAfterExecution(execution.getId());
         }
     }
@@ -515,6 +574,7 @@ public class ExecutionService {
         execution.setExecutionName(task.getName() + "-" + now);
         execution.setTriggerType(triggerType);
         execution.setScheduledAt(scheduledAt);
+        execution.setDeploymentScale(task.getDeploymentScale());
         execution.setStatus(status);
         execution.setCleanupStatus("none");
         execution.setCreatedAt(now);

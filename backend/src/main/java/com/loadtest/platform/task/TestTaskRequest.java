@@ -1,5 +1,6 @@
 package com.loadtest.platform.task;
 
+import com.loadtest.platform.kubernetes.DeploymentScale;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -17,6 +18,9 @@ public class TestTaskRequest {
     private String description;
     private Boolean defaultSaveJtl = false;
     private Long cleanupPlanId;
+
+    @Valid
+    private DeploymentScale deploymentScale;
 
     @Valid
     @NotNull

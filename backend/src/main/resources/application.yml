@@ -18,5 +18,8 @@ mybatis-plus:
     map-underscore-to-camel-case: true
 
 loadtest:
+  kubernetes:
+    kubeconfig: ""
+    context: ""
   grafana:
     image-dir: ./data/grafana-images

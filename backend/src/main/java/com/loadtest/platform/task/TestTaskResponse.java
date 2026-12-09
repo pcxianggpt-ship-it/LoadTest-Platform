@@ -1,5 +1,6 @@
 package com.loadtest.platform.task;
 
+import com.loadtest.platform.kubernetes.DeploymentScale;
 import java.util.List;
 import lombok.Builder;
 import lombok.Data;
@@ -14,6 +15,7 @@ public class TestTaskResponse {
     private String description;
     private Boolean defaultSaveJtl;
     private Long cleanupPlanId;
+    private DeploymentScale deploymentScale;
     private String status;
     private String createdAt;
     private String updatedAt;
@@ -27,6 +29,7 @@ public class TestTaskResponse {
                 .description(task.getDescription())
                 .defaultSaveJtl(task.getDefaultSaveJtl())
                 .cleanupPlanId(task.getCleanupPlanId())
+                .deploymentScale(task.getDeploymentScale())
                 .status(task.getStatus())
                 .createdAt(task.getCreatedAt())
                 .updatedAt(task.getUpdatedAt())

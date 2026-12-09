@@ -11,23 +11,33 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.loadtest.platform.cleanup.CleanupRun;
 import com.loadtest.platform.cleanup.CleanupRunMapper;
 import com.loadtest.platform.cleanup.CleanupRunStep;
 import com.loadtest.platform.cleanup.CleanupRunStepMapper;
 import com.loadtest.platform.cleanup.CleanupSqlExecutor;
+import com.loadtest.platform.kubernetes.DeploymentScale;
+import com.loadtest.platform.kubernetes.KubernetesDeploymentScaler;
 import com.loadtest.platform.ssh.SshCommandResult;
 import com.loadtest.platform.ssh.SshCommandRunner;
+import com.loadtest.platform.task.TestTaskMapper;
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.OffsetDateTime;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -43,6 +53,7 @@ import org.springframework.test.web.servlet.MockMvc;
 class ExecutionControllerTest {
 
     private static final Path DB_PATH = Path.of("target", "execution-controller-test.db");
+    private static final DeploymentScale CUSTOMER_SCALE = new DeploymentScale("test", "customer", BigDecimal.valueOf(8));
 
     @DynamicPropertySource
     static void databaseProperties(DynamicPropertyRegistry registry) throws Exception {
@@ -55,6 +66,12 @@ class ExecutionControllerTest {
 
     @Autowired
     private ExecutionService executionService;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    @Autowired
+    private TestTaskMapper testTaskMapper;
 
     @Autowired
     private TestExecutionMapper testExecutionMapper;
@@ -75,12 +92,15 @@ class ExecutionControllerTest {
     private SshCommandRunner sshCommandRunner;
 
     @MockBean
+    private KubernetesDeploymentScaler deploymentScaler;
+
+    @MockBean
     private CleanupSqlExecutor cleanupSqlExecutor;
 
     @BeforeEach
     void clearActiveExecutions() {
         List<TestExecution> activeExecutions = testExecutionMapper.selectList(new LambdaQueryWrapper<TestExecution>()
-                .in(TestExecution::getStatus, List.of("pending", "scheduled", "running")));
+                .in(TestExecution::getStatus, List.of("pending", "scheduled", "preparing", "running")));
         for (TestExecution execution : activeExecutions) {
             execution.setStatus("cancelled");
             testExecutionMapper.updateById(execution);
@@ -340,6 +360,98 @@ class ExecutionControllerTest {
         assertThat(steps.get(0).getErrorMessage()).contains("exit code 1");
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void waitsForDeploymentBeforeStartingManualOrScheduledExecution(boolean scheduled) throws Exception {
+        Long projectId = createProject();
+        createJMeterServer(projectId);
+        Long taskId = createTask(projectId, false, null, CUSTOMER_SCALE);
+        Long executionId;
+        if (scheduled) {
+            ExecutionRequest request = new ExecutionRequest();
+            request.setScheduledAt(OffsetDateTime.now().minusMinutes(1).toString());
+            executionId = executionService.createScheduledExecution(taskId, request).getId();
+            executionService.promoteDueScheduledExecutions();
+        } else {
+            executionId = createManualExecution(taskId);
+        }
+
+        var task = testTaskMapper.selectById(taskId);
+        task.setDeploymentScale(null);
+        testTaskMapper.updateById(task);
+        when(deploymentScaler.isReady(CUSTOMER_SCALE)).thenReturn(false, true);
+        when(sshCommandRunner.runWithPassword(anyString(), anyInt(), anyString(), anyString(), anyString(), any()))
+                .thenReturn(SshCommandResult.builder().exitCode(0).stdout("9876\n").build());
+
+        executionService.runOnePendingExecution();
+        executionService.checkRunningExecutions();
+
+        verify(deploymentScaler).scale(CUSTOMER_SCALE);
+        verifyNoInteractions(sshCommandRunner);
+        mockMvc.perform(get("/api/executions/{executionId}", executionId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("preparing"))
+                .andExpect(jsonPath("$.data.deploymentScale.name").value("customer"))
+                .andExpect(jsonPath("$.data.deploymentScale.replicas").value(8));
+
+        Long nextExecutionId = createManualExecution(taskId);
+        executionService.runOnePendingExecution();
+        assertThat(testExecutionMapper.selectById(nextExecutionId).getStatus()).isEqualTo("pending");
+
+        executionService.checkRunningExecutions();
+
+        assertThat(testExecutionMapper.selectById(executionId).getStatus()).isEqualTo("running");
+        verify(sshCommandRunner).runWithPassword(anyString(), anyInt(), anyString(), anyString(), anyString(), any());
+    }
+
+    @Test
+    void failsExecutionWithoutStartingJMeterWhenDeploymentScalingFails() throws Exception {
+        Long projectId = createProject();
+        createJMeterServer(projectId);
+        Long executionId = createManualExecution(createTask(projectId, false, null, CUSTOMER_SCALE));
+        doThrow(new IllegalStateException("Deployment 调整失败")).when(deploymentScaler).scale(CUSTOMER_SCALE);
+
+        executionService.runOnePendingExecution();
+
+        assertThat(testExecutionMapper.selectById(executionId).getStatus()).isEqualTo("failed");
+        assertThat(testExecutionMapper.selectById(executionId).getErrorMessage()).isEqualTo("Deployment 调整失败");
+        verifyNoInteractions(sshCommandRunner);
+    }
+
+    @Test
+    void failsExecutionWhenDeploymentPreparationTimesOut() throws Exception {
+        Long projectId = createProject();
+        createJMeterServer(projectId);
+        Long executionId = createManualExecution(createTask(projectId, false, null, CUSTOMER_SCALE));
+        executionService.runOnePendingExecution();
+        TestExecution execution = testExecutionMapper.selectById(executionId);
+        execution.setStartedAt(OffsetDateTime.now().minusMinutes(6).toString());
+        testExecutionMapper.updateById(execution);
+
+        executionService.checkRunningExecutions();
+
+        execution = testExecutionMapper.selectById(executionId);
+        assertThat(execution.getStatus()).isEqualTo("failed");
+        assertThat(execution.getErrorMessage()).contains("test/customer", "5 分钟", "8 个可用副本");
+        verifyNoInteractions(sshCommandRunner);
+    }
+
+    @Test
+    void doesNotStartJMeterAfterCancellingAnExecutionThatIsPreparingReplicas() throws Exception {
+        Long projectId = createProject();
+        createJMeterServer(projectId);
+        Long executionId = createManualExecution(createTask(projectId, false, null, CUSTOMER_SCALE));
+        executionService.runOnePendingExecution();
+
+        mockMvc.perform(post("/api/executions/{executionId}/cancel", executionId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("cancelled"));
+        executionService.checkRunningExecutions();
+
+        assertThat(testExecutionMapper.selectById(executionId).getStatus()).isEqualTo("cancelled");
+        verifyNoInteractions(sshCommandRunner);
+    }
+
     @Test
     void startsJMeterInBackgroundAndKeepsExecutionRunningUntilRemoteDoneFileExists() throws Exception {
         Long projectId = createProject();
@@ -481,10 +593,15 @@ class ExecutionControllerTest {
     }
 
     private Long createTask(Long projectId, boolean saveJtl, Long cleanupPlanId) throws Exception {
+        return createTask(projectId, saveJtl, cleanupPlanId, null);
+    }
+
+    private Long createTask(Long projectId, boolean saveJtl, Long cleanupPlanId, DeploymentScale deploymentScale) throws Exception {
         String body = """
                 {
                   "name": "订单查询压测",
                   %s
+                  "deploymentScale": %s,
                   "step": {
                     "stepName": "订单查询",
                     "jmxFile": "order_query.jmx",
@@ -494,7 +611,11 @@ class ExecutionControllerTest {
                     "saveJtl": %s
                   }
                 }
-                """.formatted(cleanupPlanId == null ? "" : "\"cleanupPlanId\": " + cleanupPlanId + ",", saveJtl);
+                """.formatted(
+                cleanupPlanId == null ? "" : "\"cleanupPlanId\": " + cleanupPlanId + ",",
+                objectMapper.writeValueAsString(deploymentScale),
+                saveJtl
+        );
         return extractId(mockMvc.perform(post("/api/projects/{projectId}/tasks", projectId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))

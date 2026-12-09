@@ -26,6 +26,10 @@ const form = reactive({
   description: "",
   defaultSaveJtl: false,
   cleanupPlanId: undefined as number | undefined,
+  scaleDeployment: false,
+  deploymentNamespace: "",
+  deploymentName: "",
+  deploymentReplicas: 1,
   stepName: "",
   jmxFile: "",
   threads: 100,
@@ -94,6 +98,12 @@ async function loadTask() {
     form.description = task.description || "";
     form.defaultSaveJtl = task.defaultSaveJtl;
     form.cleanupPlanId = task.cleanupPlanId;
+    if (task.deploymentScale) {
+      form.scaleDeployment = true;
+      form.deploymentNamespace = task.deploymentScale.namespace;
+      form.deploymentName = task.deploymentScale.name;
+      form.deploymentReplicas = task.deploymentScale.replicas;
+    }
     form.stepName = step?.stepName || "";
     form.jmxFile = step?.jmxFile || "";
     form.threads = step?.threads || 100;
@@ -113,6 +123,13 @@ function buildPayload(): TaskPayload {
     description: form.description.trim() || undefined,
     defaultSaveJtl: form.defaultSaveJtl,
     cleanupPlanId: form.cleanupPlanId,
+    deploymentScale: form.scaleDeployment
+      ? {
+          namespace: form.deploymentNamespace.trim(),
+          name: form.deploymentName.trim(),
+          replicas: form.deploymentReplicas,
+        }
+      : null,
     step: {
       stepName: form.stepName.trim() || form.name.trim(),
       jmxFile: form.jmxFile,
@@ -141,6 +158,11 @@ async function submitTask() {
   }
   if (!Number.isFinite(form.durationMinutes) || !Number.isFinite(form.rampUpMinutes)) {
     ElMessage.warning("请填写持续时间和预热时间");
+    return;
+  }
+  if (form.scaleDeployment && (!form.deploymentNamespace.trim() || !form.deploymentName.trim()
+      || !Number.isInteger(form.deploymentReplicas) || form.deploymentReplicas < 0)) {
+    ElMessage.warning("请填写 Kubernetes 命名空间、Deployment 名称和目标副本数");
     return;
   }
   if (isEditing.value) {
@@ -210,6 +232,21 @@ onMounted(async () => {
       </el-form-item>
       <el-form-item label="保存 JTL"><el-switch v-model="form.saveJtl" /></el-form-item>
       <el-form-item label="JMeter 参数"><el-input v-model="form.jmeterArgsJson" class="code-input" type="textarea" :rows="4" /></el-form-item>
+      <el-form-item label="执行前调整副本">
+        <el-switch v-model="form.scaleDeployment" />
+        <span v-if="form.scaleDeployment" class="unit-label">Deployment 副本就绪后启动 JMeter</span>
+      </el-form-item>
+      <template v-if="form.scaleDeployment">
+        <el-form-item label="命名空间" required>
+          <el-input v-model="form.deploymentNamespace" maxlength="63" placeholder="例如 test" />
+        </el-form-item>
+        <el-form-item label="Deployment 名称" required>
+          <el-input v-model="form.deploymentName" maxlength="253" placeholder="例如 customer" />
+        </el-form-item>
+        <el-form-item label="目标副本数" required>
+          <el-input-number v-model="form.deploymentReplicas" :min="0" :max="2147483647" :precision="0" />
+        </el-form-item>
+      </template>
       <el-form-item>
         <el-button type="primary" :disabled="loadingTask || loadingJmxFiles || loadingCleanupPlans || jmxFiles.length === 0" @click="submitTask">保存任务</el-button>
         <el-button @click="backToTasks">取消</el-button>
