@@ -44,6 +44,9 @@ public class TestTaskRequest {
         @Min(0)
         private Integer rampUpSeconds;
 
+        @Min(1)
+        private Integer rampUpCount;
+
         private Boolean saveJtl;
         private String jmeterArgsJson;
     }

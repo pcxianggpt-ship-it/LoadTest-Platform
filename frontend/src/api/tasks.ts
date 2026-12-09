@@ -9,6 +9,7 @@ export interface TaskStep {
   threads: number;
   durationSeconds: number;
   rampUpSeconds: number;
+  rampUpCount?: number | null;
   saveJtl: boolean;
   jmeterArgsJson?: string;
   enabled: boolean;
@@ -38,6 +39,7 @@ export interface TaskPayload {
     threads: number;
     durationSeconds: number;
     rampUpSeconds: number;
+    rampUpCount?: number | null;
     saveJtl?: boolean;
     jmeterArgsJson?: string;
   };

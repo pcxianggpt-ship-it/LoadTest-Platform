@@ -6,7 +6,7 @@ import { listProjects, type Project } from "../api/projects";
 import { deleteTask, listTasks, type TestTask } from "../api/tasks";
 import StatusTag from "../components/StatusTag.vue";
 import { resolveProjectId, setCurrentProjectId } from "../stores/currentProject";
-import { formatDisplayDateTime } from "../utils/dateTime";
+import { formatDisplayDateTime, minutesFromSeconds } from "../utils/dateTime";
 
 const route = useRoute();
 const router = useRouter();
@@ -135,8 +135,11 @@ onMounted(async () => {
       <el-table-column label="并发" width="90" sortable :sort-method="compareTaskThreads">
         <template #default="{ row }">{{ row.steps?.[0]?.threads || "-" }}</template>
       </el-table-column>
-      <el-table-column label="持续时间" width="120" sortable :sort-method="compareTaskDuration">
-        <template #default="{ row }">{{ row.steps?.[0]?.durationSeconds || "-" }} 秒</template>
+      <el-table-column label="持续时间（分钟）" width="150" sortable :sort-method="compareTaskDuration">
+        <template #default="{ row }">{{ row.steps?.[0] ? minutesFromSeconds(row.steps[0].durationSeconds) : "-" }}</template>
+      </el-table-column>
+      <el-table-column label="梯度数量" width="100">
+        <template #default="{ row }">{{ row.steps?.[0]?.rampUpCount ?? (row.steps?.[0] ? "脚本默认" : "-") }}</template>
       </el-table-column>
       <el-table-column prop="updatedAt" label="更新时间" min-width="200" sortable>
         <template #default="{ row }">{{ formatDisplayDateTime(row.updatedAt) }}</template>

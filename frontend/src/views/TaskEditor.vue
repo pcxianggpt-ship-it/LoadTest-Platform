@@ -7,6 +7,7 @@ import { listJmxFiles } from "../api/config";
 import { listCleanupPlans, type CleanupPlan } from "../api/cleanup";
 import type { ApiResponse } from "../api/http";
 import { createTask, getTask, updateTask, type TaskPayload } from "../api/tasks";
+import { minutesFromSeconds, secondsFromMinutes } from "../utils/dateTime";
 
 const route = useRoute();
 const router = useRouter();
@@ -28,8 +29,9 @@ const form = reactive({
   stepName: "",
   jmxFile: "",
   threads: 100,
-  durationSeconds: 600,
-  rampUpSeconds: 60,
+  durationMinutes: 10,
+  rampUpMinutes: 1,
+  rampUpCount: null as number | null | undefined,
   saveJtl: false,
   jmeterArgsJson: "",
 });
@@ -95,8 +97,9 @@ async function loadTask() {
     form.stepName = step?.stepName || "";
     form.jmxFile = step?.jmxFile || "";
     form.threads = step?.threads || 100;
-    form.durationSeconds = step?.durationSeconds || 600;
-    form.rampUpSeconds = step?.rampUpSeconds ?? 60;
+    form.durationMinutes = minutesFromSeconds(step?.durationSeconds ?? 600);
+    form.rampUpMinutes = minutesFromSeconds(step?.rampUpSeconds ?? 60);
+    form.rampUpCount = step?.rampUpCount ?? null;
     form.saveJtl = step?.saveJtl || false;
     form.jmeterArgsJson = step?.jmeterArgsJson || "";
   } finally {
@@ -114,8 +117,9 @@ function buildPayload(): TaskPayload {
       stepName: form.stepName.trim() || form.name.trim(),
       jmxFile: form.jmxFile,
       threads: form.threads,
-      durationSeconds: form.durationSeconds,
-      rampUpSeconds: form.rampUpSeconds,
+      durationSeconds: secondsFromMinutes(form.durationMinutes),
+      rampUpSeconds: secondsFromMinutes(form.rampUpMinutes),
+      rampUpCount: form.rampUpCount ?? null,
       saveJtl: form.saveJtl,
       jmeterArgsJson: form.jmeterArgsJson.trim() || undefined,
     },
@@ -133,6 +137,10 @@ async function submitTask() {
   }
   if (!form.name.trim() || !form.jmxFile) {
     ElMessage.warning("请填写任务名称和 JMX 文件");
+    return;
+  }
+  if (!Number.isFinite(form.durationMinutes) || !Number.isFinite(form.rampUpMinutes)) {
+    ElMessage.warning("请填写持续时间和预热时间");
     return;
   }
   if (isEditing.value) {
@@ -188,8 +196,18 @@ onMounted(async () => {
         </el-select>
       </el-form-item>
       <el-form-item label="线程数"><el-input-number v-model="form.threads" :min="1" /></el-form-item>
-      <el-form-item label="持续时间"><el-input-number v-model="form.durationSeconds" :min="1" /> <span class="unit-label">秒</span></el-form-item>
-      <el-form-item label="预热时间"><el-input-number v-model="form.rampUpSeconds" :min="0" /> <span class="unit-label">秒</span></el-form-item>
+      <el-form-item label="持续时间" required>
+        <el-input-number v-model="form.durationMinutes" :min="0.01" :precision="2" />
+        <span class="unit-label">分钟</span>
+      </el-form-item>
+      <el-form-item label="预热时间" required>
+        <el-input-number v-model="form.rampUpMinutes" :min="0" :precision="2" />
+        <span class="unit-label">分钟</span>
+      </el-form-item>
+      <el-form-item label="Ramp Up Count">
+        <el-input-number v-model="form.rampUpCount" :min="1" :precision="0" placeholder="脚本默认值" />
+        <span class="unit-label">线程组梯度数量</span>
+      </el-form-item>
       <el-form-item label="保存 JTL"><el-switch v-model="form.saveJtl" /></el-form-item>
       <el-form-item label="JMeter 参数"><el-input v-model="form.jmeterArgsJson" class="code-input" type="textarea" :rows="4" /></el-form-item>
       <el-form-item>

@@ -19,6 +19,14 @@ export function formatDisplayDateTime(value?: string | null): string {
   return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`;
 }
 
+export function minutesFromSeconds(seconds: number): number {
+  return Number((seconds / 60).toFixed(2));
+}
+
+export function secondsFromMinutes(minutes: number): number {
+  return Math.round(minutes * 60);
+}
+
 function pad(value: number): string {
   return value.toString().padStart(2, "0");
 }

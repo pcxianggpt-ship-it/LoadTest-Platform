@@ -20,8 +20,11 @@ public class JMeterCommandBuilder {
                 .append(" -t ").append(SshCommandRunner.quoteArgument(jmxPath))
                 .append(" -Jthreads=").append(step.getThreads())
                 .append(" -Jduration=").append(step.getDurationSeconds())
-                .append(" -Jramp_up=").append(step.getRampUpSeconds())
-                .append(" -j ").append(logPath);
+                .append(" -Jramp_up=").append(step.getRampUpSeconds());
+        if (step.getRampUpCount() != null) {
+            command.append(" -Jramp_up_count=").append(step.getRampUpCount());
+        }
+        command.append(" -j ").append(logPath);
 
         String jtlPath = null;
         if (Boolean.TRUE.equals(step.getSaveJtl())) {

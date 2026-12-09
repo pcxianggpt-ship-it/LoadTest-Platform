@@ -7,12 +7,12 @@ const source = await readFile(taskEditorPath, "utf8");
 
 assert.match(
   source,
-  /form\.rampUpSeconds\s*=\s*step\?\.rampUpSeconds\s*\?\?\s*60/,
-  "预热时间回填必须保留 0，只能在值为空时使用默认 60"
+  /form\.rampUpMinutes\s*=\s*minutesFromSeconds\(step\?\.rampUpSeconds\s*\?\?\s*60\)/,
+  "预热分钟数回填必须保留 0，只能在值为空时使用默认 1 分钟"
 );
 
-assert.doesNotMatch(
+assert.match(
   source,
-  /form\.rampUpSeconds\s*=\s*step\?\.rampUpSeconds\s*\|\|\s*60/,
-  "预热时间回填不能使用 || 60，否则 0 会被覆盖成 60"
+  /rampUpSeconds:\s*secondsFromMinutes\(form\.rampUpMinutes\)/,
+  "保存任务时必须将预热分钟数转换为接口使用的秒数"
 );

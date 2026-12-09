@@ -43,6 +43,7 @@ public class TestTaskService {
         taskStep.setThreads(stepRequest.getThreads());
         taskStep.setDurationSeconds(stepRequest.getDurationSeconds());
         taskStep.setRampUpSeconds(stepRequest.getRampUpSeconds());
+        taskStep.setRampUpCount(stepRequest.getRampUpCount());
         taskStep.setSaveJtl(stepRequest.getSaveJtl() != null
                 ? stepRequest.getSaveJtl()
                 : task.getDefaultSaveJtl());
@@ -101,6 +102,7 @@ public class TestTaskService {
         taskStep.setThreads(stepRequest.getThreads());
         taskStep.setDurationSeconds(stepRequest.getDurationSeconds());
         taskStep.setRampUpSeconds(stepRequest.getRampUpSeconds());
+        taskStep.setRampUpCount(stepRequest.getRampUpCount());
         taskStep.setSaveJtl(stepRequest.getSaveJtl() != null
                 ? stepRequest.getSaveJtl()
                 : task.getDefaultSaveJtl());

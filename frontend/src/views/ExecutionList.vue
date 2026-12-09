@@ -18,7 +18,7 @@ import { generateResult } from "../api/results";
 import { listTasks, type TestTask } from "../api/tasks";
 import StatusTag from "../components/StatusTag.vue";
 import { resolveProjectId, setCurrentProjectId } from "../stores/currentProject";
-import { formatDisplayDateTime } from "../utils/dateTime";
+import { formatDisplayDateTime, minutesFromSeconds } from "../utils/dateTime";
 
 const route = useRoute();
 const router = useRouter();
@@ -75,7 +75,7 @@ function taskMeta(item: TestTask) {
   if (!step) {
     return "暂无步骤配置";
   }
-  return `${step.jmxFile} · ${step.threads} 并发 · ${step.durationSeconds}s`;
+  return `${step.jmxFile} · ${step.threads} 并发 · ${minutesFromSeconds(step.durationSeconds)} 分钟`;
 }
 
 async function loadProjects() {

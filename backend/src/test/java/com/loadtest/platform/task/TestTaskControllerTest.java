@@ -47,6 +47,7 @@ class TestTaskControllerTest {
                     "threads": 100,
                     "durationSeconds": 600,
                     "rampUpSeconds": 60,
+                    "rampUpCount": 3,
                     "saveJtl": false,
                     "jmeterArgsJson": "{\\"host\\":\\"api.example.test\\"}"
                   }
@@ -74,7 +75,8 @@ class TestTaskControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.name").value("订单查询压测"))
                 .andExpect(jsonPath("$.data.steps[0].jmxFile").value("order query.JMX"))
-                .andExpect(jsonPath("$.data.steps[0].durationSeconds").value(600));
+                .andExpect(jsonPath("$.data.steps[0].durationSeconds").value(600))
+                .andExpect(jsonPath("$.data.steps[0].rampUpCount").value(3));
     }
 
     @Test
@@ -231,6 +233,7 @@ class TestTaskControllerTest {
                     "threads": 200,
                     "durationSeconds": 900,
                     "rampUpSeconds": 120,
+                    "rampUpCount": 5,
                     "saveJtl": true,
                     "jmeterArgsJson": "{\\"host\\":\\"api.updated.test\\"}"
                   }
@@ -249,12 +252,24 @@ class TestTaskControllerTest {
                 .andExpect(jsonPath("$.data.steps[0].threads").value(200))
                 .andExpect(jsonPath("$.data.steps[0].durationSeconds").value(900))
                 .andExpect(jsonPath("$.data.steps[0].rampUpSeconds").value(120))
+                .andExpect(jsonPath("$.data.steps[0].rampUpCount").value(5))
                 .andExpect(jsonPath("$.data.steps[0].saveJtl").value(true));
 
         mockMvc.perform(get("/api/tasks/{taskId}", taskId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.name").value("订单查询压测-编辑"))
                 .andExpect(jsonPath("$.data.steps[0].jmxFile").value("checkout.jmx"));
+
+        mockMvc.perform(put("/api/tasks/{taskId}", taskId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body.replace("\"rampUpCount\": 5", "\"rampUpCount\": 0")))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(put("/api/tasks/{taskId}", taskId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body.replace("\"rampUpCount\": 5", "\"rampUpCount\": null")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.steps[0].rampUpCount").doesNotExist());
     }
 
     private Long createProject() throws Exception {

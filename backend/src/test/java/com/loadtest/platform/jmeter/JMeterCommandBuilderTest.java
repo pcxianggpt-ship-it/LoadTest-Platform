@@ -12,6 +12,7 @@ class JMeterCommandBuilderTest {
     void buildsCommandWithoutJtlWhenSaveJtlIsFalse() {
         JMeterServer server = server();
         TestTaskStep step = step(false);
+        step.setRampUpCount(5);
 
         JMeterCommand command = new JMeterCommandBuilder().build(server, step, 123L);
 
@@ -20,6 +21,7 @@ class JMeterCommandBuilderTest {
         assertThat(command.getCommand()).contains("-Jthreads=100");
         assertThat(command.getCommand()).contains("-Jduration=600");
         assertThat(command.getCommand()).contains("-Jramp_up=60");
+        assertThat(command.getCommand()).contains("-Jramp_up_count=5");
         assertThat(command.getCommand()).contains("-j /opt/jmeter/logs/execution_123_step_1.log");
         assertThat(command.getCommand()).doesNotContain(" -l ");
         assertThat(command.getJtlPath()).isNull();
@@ -36,6 +38,7 @@ class JMeterCommandBuilderTest {
         assertThat(command.getCommand()).contains(
                 "-l /opt/jmeter/results/execution_456_step_1.jtl"
         );
+        assertThat(command.getCommand()).doesNotContain("-Jramp_up_count=");
         assertThat(command.getJtlPath()).isEqualTo("/opt/jmeter/results/execution_456_step_1.jtl");
     }
 

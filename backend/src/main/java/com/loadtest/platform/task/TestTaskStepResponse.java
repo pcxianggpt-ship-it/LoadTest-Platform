@@ -15,6 +15,7 @@ public class TestTaskStepResponse {
     private Integer threads;
     private Integer durationSeconds;
     private Integer rampUpSeconds;
+    private Integer rampUpCount;
     private Boolean saveJtl;
     private String jmeterArgsJson;
     private Boolean enabled;
@@ -31,6 +32,7 @@ public class TestTaskStepResponse {
                 .threads(step.getThreads())
                 .durationSeconds(step.getDurationSeconds())
                 .rampUpSeconds(step.getRampUpSeconds())
+                .rampUpCount(step.getRampUpCount())
                 .saveJtl(step.getSaveJtl())
                 .jmeterArgsJson(step.getJmeterArgsJson())
                 .enabled(step.getEnabled())
