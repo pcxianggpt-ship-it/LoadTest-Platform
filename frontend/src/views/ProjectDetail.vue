@@ -458,7 +458,7 @@ watch(projectId, loadDetail, { immediate: true });
     </section>
 
     <el-dialog v-model="prometheusHelpVisible" title="Prometheus 监控 Kubernetes 配置" width="760px" top="6vh" append-to-body>
-      <div class="prometheus-help" tabindex="0" role="region" aria-label="Kubernetes 监控配置步骤">
+      <div class="config-help" tabindex="0" role="region" aria-label="Kubernetes 监控配置步骤">
         <section>
           <h2>1. 准备监控账号和令牌</h2>
           <p>在连接目标集群的机器上，用 <code>kubectl</code> 为专用 ServiceAccount 签发令牌。示例使用已有的 <code>monitoring</code> 命名空间，首次配置时创建账号。</p>
@@ -554,32 +554,7 @@ watch(projectId, loadDetail, { immediate: true });
   font-size: 14px;
   font-weight: 500;
 }
-.prometheus-help {
-  max-height: 68vh;
-  overflow-y: auto;
-  line-height: 1.6;
-}
-.prometheus-help h2 {
-  margin: var(--space-base) 0 var(--space-xs);
-  color: var(--el-text-color-primary);
-  font-size: 16px;
-}
-.prometheus-help section:first-child h2 {
-  margin-top: 0;
-}
-.prometheus-help p,
-.prometheus-help ol {
-  margin: var(--space-xs) 0;
-  overflow-wrap: anywhere;
-}
-.prometheus-help ol {
-  padding-left: var(--space-lg);
-}
-.prometheus-help li + li {
-  margin-top: var(--space-xs);
-}
-.config-example pre,
-.prometheus-help pre {
+.config-example pre {
   margin: var(--space-sm) 0;
   padding: var(--space-sm);
   overflow-x: auto;
@@ -587,11 +562,7 @@ watch(projectId, loadDetail, { immediate: true });
   background: var(--color-surface);
   font-size: 13px;
 }
-.prometheus-help pre {
-  background: var(--color-canvas-soft);
-}
-.config-example pre code,
-.prometheus-help pre code {
+.config-example pre code {
   padding: 0;
   background: transparent;
 }

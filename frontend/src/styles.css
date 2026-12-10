@@ -740,6 +740,39 @@ pre {
   width: 48px;
   height: 48px;
 }
+.config-help {
+  max-height: 68vh;
+  overflow-y: auto;
+  line-height: 1.6;
+}
+.config-help h2 {
+  margin: var(--space-base) 0 var(--space-xs);
+  color: var(--el-text-color-primary);
+  font-size: 16px;
+}
+.config-help section:first-child h2 {
+  margin-top: 0;
+}
+.config-help p,
+.config-help ol {
+  margin: var(--space-xs) 0;
+  overflow-wrap: anywhere;
+}
+.config-help ol {
+  padding-left: var(--space-lg);
+}
+.config-help li + li {
+  margin-top: var(--space-xs);
+}
+.config-help pre {
+  margin: var(--space-sm) 0;
+  padding: var(--space-sm);
+  border-radius: var(--radius-input);
+}
+.config-help pre code {
+  padding: 0;
+  background: transparent;
+}
 .el-message-box {
   max-width: calc(100vw - 32px);
   padding: var(--space-lg);

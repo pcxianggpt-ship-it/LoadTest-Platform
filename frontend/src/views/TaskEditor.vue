@@ -21,6 +21,7 @@ const cleanupPlans = ref<CleanupPlan[]>([]);
 const loadingJmxFiles = ref(false);
 const loadingCleanupPlans = ref(false);
 const loadingTask = ref(false);
+const deploymentHelpVisible = ref(false);
 const form = reactive({
   name: "",
   description: "",
@@ -233,7 +234,10 @@ onMounted(async () => {
       <el-form-item label="保存 JTL"><el-switch v-model="form.saveJtl" /></el-form-item>
       <el-form-item label="JMeter 参数"><el-input v-model="form.jmeterArgsJson" class="code-input" type="textarea" :rows="4" /></el-form-item>
       <el-form-item label="执行前调整副本">
-        <el-switch v-model="form.scaleDeployment" />
+        <div class="toolbar-actions">
+          <el-switch v-model="form.scaleDeployment" />
+          <el-button size="small" @click="deploymentHelpVisible = true">Kubernetes 配置帮助</el-button>
+        </div>
         <span v-if="form.scaleDeployment" class="unit-label">Deployment 副本就绪后启动 JMeter</span>
       </el-form-item>
       <template v-if="form.scaleDeployment">
@@ -252,5 +256,30 @@ onMounted(async () => {
         <el-button @click="backToTasks">取消</el-button>
       </el-form-item>
     </el-form>
+
+    <el-dialog v-model="deploymentHelpVisible" title="Kubernetes Deployment 副本配置" width="760px" top="6vh" append-to-body>
+      <div class="config-help" tabindex="0" role="region" aria-label="Deployment 副本配置步骤">
+        <section>
+          <h2>1. 准备 Kubernetes 访问</h2>
+          <p>在平台后端主机安装 <code>kubectl</code>，确保后端服务能从 <code>PATH</code> 找到它，并能读取目标集群的 kubeconfig。kubeconfig 使用的 Kubernetes 身份需要在目标命名空间读取对应的 <code>deployments</code>，并有权读取和调整 <code>deployments/scale</code>。</p>
+        </section>
+        <section>
+          <h2>2. 设置后端服务环境变量</h2>
+          <p>将 <code>LOADTEST_KUBERNETES_KUBECONFIG</code> 设为 kubeconfig 的绝对路径。需要指定集群上下文时，再设置 <code>LOADTEST_KUBERNETES_CONTEXT</code>。</p>
+          <p>以 systemd 部署为例，将以下内容加入 <code>loadtest-platform</code> 服务的覆盖配置。替换示例路径和上下文名称，保存后重启后端服务。</p>
+          <pre><code>[Service]
+Environment="LOADTEST_KUBERNETES_KUBECONFIG=/opt/loadtest-platform/config/kubeconfig"
+Environment="LOADTEST_KUBERNETES_CONTEXT=performance-test"</code></pre>
+        </section>
+        <section>
+          <h2>3. 设置任务的目标副本数</h2>
+          <ol>
+            <li>编辑「交易 1」任务，打开「执行前调整副本」。例如填写命名空间 <code>test</code>、Deployment 名称 <code>customer</code> 和目标副本数 <code>8</code>，然后保存任务。</li>
+            <li>在执行管理中创建立即执行或定时执行。平台会等目标副本可用后再启动 JMeter。调整失败或等待超过 5 分钟时，可以在执行状态中查看原因。</li>
+          </ol>
+          <p>调整后的副本数会保留在 Kubernetes 中。</p>
+        </section>
+      </div>
+    </el-dialog>
   </section>
 </template>
