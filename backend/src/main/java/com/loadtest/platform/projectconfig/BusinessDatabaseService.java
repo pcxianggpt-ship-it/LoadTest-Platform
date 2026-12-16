@@ -135,7 +135,10 @@ public class BusinessDatabaseService {
     }
 
     public static Connection open(BusinessDatabase database) throws SQLException {
-        Properties properties = new Properties();
+        return open(database, new Properties());
+    }
+
+    public static Connection open(BusinessDatabase database, Properties properties) throws SQLException {
         if (database.getUsername() != null) {
             properties.setProperty("user", database.getUsername());
         }

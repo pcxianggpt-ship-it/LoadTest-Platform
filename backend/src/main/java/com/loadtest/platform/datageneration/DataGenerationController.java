@@ -9,9 +9,15 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -34,6 +40,7 @@ public class DataGenerationController {
     private static final Pattern IMPORT_FIELD = Pattern.compile("configs\\[(\\d+)](?:\\.(.*))?");
     private static final Pattern TABLE_FIELD = Pattern.compile("tables\\[(\\d+)](?:\\.(rules|links)\\[(\\d+)])?(?:\\..*)?");
     private final DataGenerationService generation;
+    private final ParameterExportService parameters;
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
@@ -65,6 +72,27 @@ public class DataGenerationController {
             location += "的第 " + (Integer.parseInt(field.group(3)) + 1) + " 条" + kind;
         }
         return ApiResponse.error(location + "，" + error.getDefaultMessage());
+    }
+
+    public record ParameterRequest(@NotNull(message = "请选择业务数据源") Long databaseId,
+                                   @NotBlank(message = "请填写查询 SQL") @Size(max = 65536, message = "SQL 过长") String sql) {}
+
+    @PostMapping("/parameters")
+    public ApiResponse<ParameterExportService.Status> startParameters(@PathVariable long projectId,
+                                                                      @Valid @RequestBody ParameterRequest request) {
+        return ApiResponse.ok(parameters.start(projectId, request.databaseId(), request.sql()));
+    }
+
+    @GetMapping("/parameters/{id}")
+    public ApiResponse<ParameterExportService.Status> parameters(@PathVariable long projectId, @PathVariable UUID id) {
+        return ApiResponse.ok(parameters.status(projectId, id));
+    }
+
+    @GetMapping("/parameters/{id}/download")
+    public ResponseEntity<FileSystemResource> downloadParameters(@PathVariable long projectId, @PathVariable UUID id) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.parseMediaType("application/gzip"))
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"jmeter-parameters-" + id + ".tar.gz\"")
+                .body(parameters.download(projectId, id));
     }
 
     public record Selection(@NotNull(message = "请填写造数配置") @Valid GenerationSpec config,

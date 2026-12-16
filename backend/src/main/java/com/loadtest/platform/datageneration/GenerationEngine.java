@@ -35,7 +35,7 @@ final class GenerationEngine {
     private static final int BATCH_ROW_LIMIT = 10000;
     private static final Pattern IDENTIFIER = Pattern.compile("[\\p{L}_][\\p{L}\\p{N}_$#]*");
     private static final Pattern SQL_TOKEN = Pattern.compile(
-            "'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|\u0060(?:[^\u0060]|\u0060\u0060)*\u0060|--|/\\*|[a-zA-Z_][a-zA-Z_0-9$#]*|\\S");
+            "'(?:[^']|'')*+'|\"(?:[^\"]|\"\")*+\"|\u0060(?:[^\u0060]|\u0060\u0060)*+\u0060|--|/\\*|[a-zA-Z_][a-zA-Z_0-9$#]*|\\S");
 
     record Target(String name, Connection connection) {}
     record Column(String name, String sql, int type) {}
@@ -959,29 +959,29 @@ final class GenerationEngine {
     static String sampleQuery(String target, String value) {
         String condition = value.strip();
         if (condition.matches("(?is)^select\\b.*")) {
-            return selectOnly(condition);
+            return selectOnly(condition, "取样 SQL");
         }
         condition = condition.replaceFirst("(?i)^where\\b", "").strip();
         if (condition.isEmpty() || condition.equals(";")) {
             throw invalid("请填写 WHERE 后的取样条件");
         }
-        return selectOnly("SELECT * FROM " + target + " WHERE " + condition);
+        return selectOnly("SELECT * FROM " + target + " WHERE " + condition, "取样 SQL");
     }
 
-    private static String selectOnly(String value) {
+    static String selectOnly(String value, String label) {
         String query = value.strip();
         if (query.endsWith(";")) {
             query = query.substring(0, query.length() - 1).stripTrailing();
         }
         var tokens = SQL_TOKEN.matcher(query);
         if (!tokens.find() || !tokens.group().equalsIgnoreCase("select")) {
-            throw invalid("每个表的取样 SQL 必须为一条 SELECT");
+            throw invalid(label + " 必须为一条 SELECT");
         }
         while (tokens.find()) {
             String token = tokens.group().toUpperCase(Locale.ROOT);
             switch (token) {
                 case ";", "--", "/*", "#", "'", "\"", "\u0060", "INTO", "UPDATE", "DELETE", "INSERT",
-                     "MERGE", "CALL", "LOCK" -> throw invalid("取样 SQL 仅接受单条查询语句");
+                     "MERGE", "CALL", "LOCK" -> throw invalid(label + " 仅接受单条查询语句");
                 default -> {}
             }
         }

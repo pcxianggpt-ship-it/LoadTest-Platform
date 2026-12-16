@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -17,6 +18,7 @@ import java.sql.DriverManager;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.zip.GZIPInputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -799,6 +801,104 @@ class DataGenerationControllerTest {
         mvc.perform(delete(project.api() + "/scenes/" + sceneId)).andExpect(status().isOk());
         mvc.perform(get(project.api() + "/templates")).andExpect(jsonPath("$.data.length()").value(1));
         mvc.perform(get(project.api() + "/jobs")).andExpect(jsonPath("$.data.length()").value(0));
+    }
+
+    @Test
+    void exportsInterleavedUsersToIndependentNumberedFiles() throws Exception {
+        Fixture fixture = sample();
+        Fixture other = sample();
+        String sql = """
+                SELECT '客户,1' AS customerid, 'b' AS UserID, 'f"1' AS flowid
+                UNION ALL SELECT '客户2', 'A', NULL
+                UNION ALL SELECT '客户3', 'b', 'f3'
+                UNION ALL SELECT '客户4', 'a', 'f4';
+                """;
+        var task = parameterTask(fixture, sql, "success");
+        assertThat(task.path("rows").asLong()).isEqualTo(4);
+        assertThat(task.path("files").asLong()).isEqualTo(3);
+        assertThat(task.path("columns").toString()).isEqualTo("[\"customerid\",\"UserID\",\"flowid\"]");
+        String path = "/parameters/" + task.path("id").asText();
+        mvc.perform(get(other.api() + path)).andExpect(status().isNotFound());
+        mvc.perform(get(other.api() + path + "/download")).andExpect(status().isNotFound());
+        var response = mvc.perform(get(fixture.api() + path + "/download"))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        assertThat(response.getHeader("Content-Disposition")).contains("attachment", ".tar.gz");
+        try (var tar = new GZIPInputStream(new ByteArrayInputStream(response.getContentAsByteArray()))) {
+            int index = 0;
+            for (String csv : List.of("客户2,A,\n", "客户4,a,f4\n", "\"客户,1\",b,\"f\"\"1\"\n客户3,b,f3\n")) {
+                byte[] header = tar.readNBytes(512);
+                assertThat(new String(header, 0, 100, StandardCharsets.US_ASCII).trim()).isEqualTo(++index + ".txt");
+                int size = Integer.parseInt(new String(header, 124, 11, StandardCharsets.US_ASCII), 8);
+                assertThat(new String(tar.readNBytes(size), StandardCharsets.UTF_8)).isEqualTo(csv);
+                tar.skipNBytes((512 - size % 512) % 512);
+            }
+            assertThat(tar.readAllBytes()).isEqualTo(new byte[1024]);
+        }
+    }
+
+    @Test
+    void exportsEveryMatchingRowBeyondTheSampleLimit() throws Exception {
+        Fixture fixture = sample();
+        try (var connection = DriverManager.getConnection(fixture.url()); var statement = connection.createStatement()) {
+            statement.executeUpdate("""
+                    CREATE VIEW applications AS
+                    WITH RECURSIVE ids(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM ids WHERE n < 12001)
+                    SELECT 'user1' userid, n customerid, n + 20 flowid,
+                           CASE WHEN n = 12001 THEN 'other' ELSE 'YC04' || n END serialno FROM ids
+                    """);
+        }
+        var task = parameterTask(fixture,
+                "select userid,customerid,flowid from applications where serialno like 'YC04%';", "success");
+        assertThat(task.path("rows").asLong()).isEqualTo(12000);
+        assertThat(task.path("files").asLong()).isEqualTo(1);
+        byte[] archive = mvc.perform(get(fixture.api() + "/parameters/" + task.path("id").asText() + "/download"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+        try (var tar = new GZIPInputStream(new ByteArrayInputStream(archive))) {
+            byte[] header = tar.readNBytes(512);
+            int size = Integer.parseInt(new String(header, 124, 11, StandardCharsets.US_ASCII), 8);
+            var data = new String(tar.readNBytes(size), StandardCharsets.UTF_8);
+            assertThat(data.lines().count()).isEqualTo(12000);
+            assertThat(data).startsWith("user1,1,21\n").endsWith("user1,12000,12020\n");
+        }
+    }
+
+    @Test
+    void rejectsUnsafeParameterQueriesAndIncompleteGroups() throws Exception {
+        Fixture fixture = sample();
+        for (String sql : List.of("DELETE FROM business_apply", "SELECT 1; SELECT 2", "SELECT 1 INTO x", "SELECT 1 FOR UPDATE")) {
+            mvc.perform(post(fixture.api() + "/parameters").contentType(MediaType.APPLICATION_JSON)
+                            .content(json.writeValueAsString(Map.of("databaseId", fixture.databaseId(), "sql", sql))))
+                    .andExpect(status().isBadRequest());
+        }
+        for (String sql : List.of("SELECT 1 AS id", "SELECT 1 AS userid, 2 AS userid",
+                "SELECT 'a' AS userid UNION ALL SELECT NULL", "SELECT ' ' AS userid", "SELECT 1 AS userid WHERE 0")) {
+            var task = parameterTask(fixture, sql, "failed");
+            assertThat(task.path("error").asText()).containsAnyOf("userid", "没有查到数据");
+            mvc.perform(get(fixture.api() + "/parameters/" + task.path("id").asText() + "/download"))
+                    .andExpect(status().isBadRequest());
+        }
+        mvc.perform(post(sample().api() + "/parameters").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("databaseId", fixture.databaseId(), "sql", "SELECT 1 AS userid"))))
+                .andExpect(status().isNotFound());
+        jdbc.update("UPDATE business_databases SET status = 'inactive' WHERE id = ?", fixture.databaseId());
+        mvc.perform(post(fixture.api() + "/parameters").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("databaseId", fixture.databaseId(), "sql", "SELECT 1 AS userid"))))
+                .andExpect(status().isBadRequest());
+    }
+
+    private com.fasterxml.jackson.databind.JsonNode parameterTask(Fixture fixture, String sql, String expected) throws Exception {
+        String base = fixture.api() + "/parameters";
+        var task = postData(base, Map.of("databaseId", fixture.databaseId(), "sql", sql));
+        for (int i = 0; i < 100; i++) {
+            var result = json.readTree(mvc.perform(get(base + "/" + task.path("id").asText()))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8)).path("data");
+            if (result.hasNonNull("expiresAt")) {
+                assertThat(result.path("status").asText()).as(result.toString()).isEqualTo(expected);
+                return result;
+            }
+            Thread.sleep(30);
+        }
+        throw new AssertionError("参数化数据未生成完成");
     }
 
     private long registerBranch(Fixture fixture, String url) throws Exception {
