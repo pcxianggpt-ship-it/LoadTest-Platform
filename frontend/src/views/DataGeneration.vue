@@ -11,6 +11,7 @@ import {
   type GenerationSpec, type GenerationTable, type GenerationTemplate,
 } from "../api/dataGeneration";
 import { listProjects, type Project } from "../api/projects";
+import GenerationCatalog from "../components/GenerationCatalog.vue";
 import GenerationRules, { enumValues, sequenceRule, type DraftRule } from "../components/GenerationRules.vue";
 import { resolveProjectId, setCurrentProjectId } from "../stores/currentProject";
 
@@ -561,6 +562,11 @@ function listRoute(tab?: "jobs") {
   return { name: "data-generation", query: { projectId: projectId.value, tab } };
 }
 
+function addImported(items: GenerationTemplate[]) {
+  templates.value = [...items, ...templates.value];
+  activeTab.value = "config";
+}
+
 async function removeTemplate(template: GenerationTemplate) {
   const id = projectId.value;
   if (!id) return;
@@ -853,29 +859,10 @@ onUnmounted(() => window.clearInterval(timer));
 
     <section v-else class="settings-block">
       <el-tabs v-model="activeTab">
-        <el-tab-pane label="交易造数配置" name="config">
-          <div class="block-toolbar">
-            <h2>交易列表</h2>
-            <el-button type="primary" :disabled="!!busy" @click="router.push(detailRoute('new'))">新增交易</el-button>
-          </div>
-          <el-table :data="templates" border stripe empty-text="暂无交易造数配置">
-            <el-table-column label="交易编码" min-width="145" show-overflow-tooltip>
-              <template #default="{ row }">{{ row.config.transactionCode || "待填写" }}</template>
-            </el-table-column>
-            <el-table-column prop="config.name" label="交易名称" min-width="175" show-overflow-tooltip />
-            <el-table-column label="业务数据源" min-width="155" show-overflow-tooltip>
-              <template #default="{ row }">{{ databaseNames(row.config).join("、") }}</template>
-            </el-table-column>
-            <el-table-column label="样本表数" width="100">
-              <template #default="{ row }">{{ row.config.tables.length }}</template>
-            </el-table-column>
-            <el-table-column label="操作" width="145" fixed="right">
-              <template #default="{ row }">
-                <el-button type="primary" link :disabled="!!busy" @click="router.push(detailRoute(String(row.id)))">详情</el-button>
-                <el-button type="danger" link :disabled="!!busy" @click="removeTemplate(row)">删除</el-button>
-              </template>
-            </el-table-column>
-          </el-table>
+        <el-tab-pane v-for="tab in ['config', 'scenes']" :key="tab" :label="tab === 'config' ? '交易造数配置' : '场景模板'" :name="tab">
+          <GenerationCatalog v-if="activeTab === tab" :key="projectId" :project-id="projectId" :templates="templates"
+            :sources="sources" :scenes="tab === 'scenes'" :disabled="!!busy"
+            @open="router.push(detailRoute($event))" @remove="removeTemplate" @imported="addImported" />
         </el-tab-pane>
 
         <el-tab-pane label="生成记录" name="jobs">

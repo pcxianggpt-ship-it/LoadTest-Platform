@@ -45,6 +45,19 @@ export interface GenerationTemplate {
   config: GenerationSpec;
 }
 
+export interface GenerationArchive {
+  version: number;
+  configs: GenerationSpec[];
+}
+
+export interface GenerationScene {
+  id: number;
+  name: string;
+  description: string;
+  config: GenerationSpec;
+  updatedAt: string;
+}
+
 export interface GenerationInspection {
   databaseId: number;
   table: string;
@@ -125,6 +138,34 @@ export async function saveGenerationTemplate(projectId: number, spec: Generation
 
 export async function deleteGenerationTemplate(projectId: number, id: number) {
   await http.delete(`${base(projectId)}/templates/${id}`);
+}
+
+export async function exportGenerationTemplates(projectId: number, ids: number[]) {
+  const response = await http.post<ApiResponse<GenerationArchive>>(`${base(projectId)}/templates/export`, { ids });
+  return response.data.data;
+}
+
+export async function importGenerationTemplates(projectId: number, archive: GenerationArchive, bindings: Record<number, number>) {
+  const response = await http.post<ApiResponse<GenerationTemplate[]>>(`${base(projectId)}/templates/import`,
+    { version: archive.version, configs: archive.configs, bindings });
+  return response.data.data;
+}
+
+export async function listGenerationScenes(projectId: number) {
+  const response = await http.get<ApiResponse<GenerationScene[]>>(`${base(projectId)}/scenes`);
+  return response.data.data;
+}
+
+export async function saveGenerationScene(projectId: number, input: { name: string; description: string; templateId?: number }, id?: number) {
+  const url = `${base(projectId)}/scenes`;
+  const response = id === undefined
+    ? await http.post<ApiResponse<GenerationScene>>(url, input)
+    : await http.put<ApiResponse<GenerationScene>>(`${url}/${id}`, input);
+  return response.data.data;
+}
+
+export async function deleteGenerationScene(projectId: number, id: number) {
+  await http.delete(`${base(projectId)}/scenes/${id}`);
 }
 
 export async function listGenerationJobs(projectId: number) {
