@@ -14,6 +14,7 @@ import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.LongUnaryOperator;
 import java.util.stream.Collectors;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -24,6 +25,7 @@ import org.springframework.context.event.EventListener;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
@@ -117,6 +119,99 @@ public class DataGenerationService {
         return jdbc.query("SELECT " + JOB_COLUMNS
                         + " FROM data_generation_jobs WHERE project_id = ? ORDER BY id DESC LIMIT 100",
                 this::jobRow, projectId);
+    }
+
+    public record Archive(int version, List<GenerationSpec> configs) {}
+    public record Scene(long id, String name, String description, GenerationSpec config, String updatedAt) {}
+
+    private GenerationSpec remap(GenerationSpec spec, LongUnaryOperator database) {
+        var tables = spec.tables().stream().map(table -> {
+            long id = database.applyAsLong(table.databaseId() == null ? spec.databaseId() : table.databaseId());
+            var links = table.links() == null ? List.<GenerationSpec.Link>of() : table.links().stream()
+                    .map(link -> new GenerationSpec.Link(link.column(), link.parentTable(), link.parentColumn(),
+                            link.parentDatabaseId() == null ? null : database.applyAsLong(link.parentDatabaseId())))
+                    .toList();
+            return new GenerationSpec.Table(table.name(), table.query(), table.count(), table.rules(), links, id);
+        }).toList();
+        return new GenerationSpec(spec.name(), spec.transactionCode(), tables.get(0).databaseId(), spec.count(), spec.batchSize(),
+                tables, spec.sharedFields());
+    }
+
+    public Archive exportTemplates(long projectId, List<Long> ids) {
+        Map<Long, Long> slots = new LinkedHashMap<>();
+        var configs = ids.stream().distinct().map(id -> {
+            var spec = jdbc.query("SELECT config_json FROM data_generation_templates WHERE project_id = ? AND id = ?",
+                    (row, index) -> decode(row.getString(1), GenerationSpec.class), projectId, id)
+                    .stream().findFirst().orElseThrow(() -> new NotFoundException("交易造数配置不存在"));
+            return remap(spec, source -> slots.computeIfAbsent(source, key -> slots.size() + 1L));
+        }).toList();
+        return new Archive(1, configs);
+    }
+
+    @Transactional
+    public List<Template> importTemplates(long projectId, int version, List<GenerationSpec> configs, Map<Long, Long> bindings) {
+        if (version != 1) {
+            throw new IllegalArgumentException("不支持该造数配置文件版本");
+        }
+        Map<Long, Long> checked = new LinkedHashMap<>();
+        return configs.stream().map(spec -> {
+            var mapped = remap(spec, slot -> checked.computeIfAbsent(slot, key -> {
+                Long id = bindings.get(key);
+                if (id == null) {
+                    throw new IllegalArgumentException("请为数据源 " + key + " 选择当前项目的数据源");
+                }
+                return activeDatabase(projectId, id).getId();
+            }));
+            try {
+                return saveTemplate(projectId, null, mapped);
+            } catch (IllegalArgumentException exception) {
+                throw new IllegalArgumentException("交易「" + spec.name() + "」" + exception.getMessage(), exception);
+            }
+        }).toList();
+    }
+
+    public List<Scene> scenes(long projectId) {
+        return jdbc.query("""
+                SELECT id, name, description, config_json, updated_at FROM data_generation_scenes
+                WHERE project_id = ? ORDER BY updated_at DESC, id DESC
+                """, (row, index) -> new Scene(row.getLong(1), row.getString(2), row.getString(3),
+                decode(row.getString(4), GenerationSpec.class), row.getString(5)), projectId);
+    }
+
+    @Transactional
+    public Scene saveScene(long projectId, Long sceneId, Long templateId, String name, String description) {
+        String title = name.strip();
+        String notes = description == null ? "" : description.strip();
+        String updated = now();
+        GenerationSpec config;
+        if (templateId != null) {
+            config = exportTemplates(projectId, List.of(templateId)).configs().get(0);
+        } else if (sceneId != null) {
+            config = jdbc.query("SELECT config_json FROM data_generation_scenes WHERE project_id = ? AND id = ?",
+                    (row, index) -> decode(row.getString(1), GenerationSpec.class), projectId, sceneId)
+                    .stream().findFirst().orElseThrow(() -> new NotFoundException("场景模板不存在"));
+        } else {
+            throw new IllegalArgumentException("请选择要保存为场景模板的交易");
+        }
+        if (sceneId == null) {
+            sceneId = jdbc.query("""
+                    INSERT INTO data_generation_scenes (project_id, name, description, config_json, updated_at)
+                    VALUES (?, ?, ?, ?, ?) ON CONFLICT (project_id, name) DO NOTHING RETURNING id
+                    """, (row, index) -> row.getLong(1), projectId, title, notes, encode(config), updated)
+                    .stream().findFirst().orElseThrow(() -> new IllegalArgumentException("当前项目已有同名场景模板"));
+        } else if (jdbc.update("""
+                UPDATE OR IGNORE data_generation_scenes SET name = ?, description = ?, config_json = ?, updated_at = ?
+                WHERE project_id = ? AND id = ?
+                """, title, notes, encode(config), updated, projectId, sceneId) == 0) {
+            throw new IllegalArgumentException("场景模板不存在或名称重复");
+        }
+        return new Scene(sceneId, title, notes, config, updated);
+    }
+
+    public void deleteScene(long projectId, long sceneId) {
+        if (jdbc.update("DELETE FROM data_generation_scenes WHERE project_id = ? AND id = ?", projectId, sceneId) == 0) {
+            throw new NotFoundException("场景模板不存在");
+        }
     }
 
     public Job start(long projectId, GenerationSpec spec, List<Integer> selected, List<GenerationEngine.Deletion> confirmed) {

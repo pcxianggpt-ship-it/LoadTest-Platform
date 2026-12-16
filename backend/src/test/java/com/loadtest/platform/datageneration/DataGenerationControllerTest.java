@@ -711,6 +711,96 @@ class DataGenerationControllerTest {
         }
     }
 
+    private com.fasterxml.jackson.databind.JsonNode postData(String path, Object body) throws Exception {
+        String response = mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        return json.readTree(response).path("data");
+    }
+
+    @Test
+    void transfersMultipleTransactionsAndRemapsParentDatabasesWithoutWritingBusinessRows() throws Exception {
+        Fixture source = sample();
+        Fixture destination = sample();
+        long fromBranch = registerBranch(source, source.url());
+        long toBranch = registerBranch(destination, destination.url());
+        var parent = new GenerationSpec.Table("user_info", "id='original'", 10L,
+                List.of(primary("id", "TD", 3)), List.of());
+        var child = new GenerationSpec.Table("business_apply", "id=1001", 500L,
+                List.of(primary("id", "9", 8)), List.of(new GenerationSpec.Link("user_id", "user_info", "id",
+                source.databaseId())), fromBranch);
+        var shared = new GenerationSpec.Rule("editor", "sequence", "U", 3, null, List.of("owner"), false);
+        var config = new GenerationSpec("跨库申请", "CROSS", source.databaseId(), null, 50,
+                List.of(parent, child), List.of(new GenerationSpec.SharedField(shared)));
+        var first = postData(source.api() + "/templates", config).path("id").asLong();
+        var second = postData(source.api() + "/templates", spec(source.databaseId(), 100, 5, 8)).path("id").asLong();
+        var ids = Map.of("ids", List.of(first, second));
+        var bundle = (ObjectNode) postData(source.api() + "/templates/export", ids);
+        assertThat(bundle.toString()).doesNotContain("jdbc:", "password", "username", "projectId");
+        assertThat(bundle.at("/configs/0/tables/1/databaseId").asLong()).isEqualTo(2);
+        assertThat(bundle.at("/configs/0/tables/1/links/0/parentDatabaseId").asLong()).isEqualTo(1);
+        assertThat(bundle.at("/configs/1/tables/0/databaseId").asLong()).isEqualTo(1);
+        mvc.perform(post(destination.api() + "/templates/export").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(ids))).andExpect(status().isNotFound());
+        bundle.putObject("bindings").put("1", destination.databaseId()).put("2", toBranch);
+        var result = postData(destination.api() + "/templates/import", bundle);
+        assertThat(result.size()).isEqualTo(2);
+        assertThat(result.at("/0/config/tables/1/databaseId").asLong()).isEqualTo(toBranch);
+        assertThat(result.at("/0/config/tables/1/links/0/parentDatabaseId").asLong()).isEqualTo(destination.databaseId());
+        assertThat(result.at("/0/config/sharedFields/0/rule/additionalColumns/0").asText()).isEqualTo("owner");
+        assertThat(result.at("/1/config/tables/0/rules/2/values/1").asText()).isEqualTo("ind02");
+        assertThat(result.at("/1/config/tables/0/rules/1/primaryKey").asBoolean()).isTrue();
+        mvc.perform(get(destination.api() + "/jobs")).andExpect(jsonPath("$.data.length()").value(0));
+        ((ObjectNode) bundle.at("/configs/0")).put("transactionCode", "NEW");
+        mvc.perform(post(destination.api() + "/templates/import").contentType(MediaType.APPLICATION_JSON)
+                        .content(bundle.toString())).andExpect(status().isBadRequest());
+        mvc.perform(get(destination.api() + "/templates")).andExpect(jsonPath("$.data.length()").value(2));
+        var invalid = bundle.deepCopy();
+        ((ObjectNode) invalid.at("/configs/1/tables/0/rules/0")).put("column", "");
+        mvc.perform(post(destination.api() + "/templates/import").contentType(MediaType.APPLICATION_JSON)
+                        .content(invalid.toString())).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("第 2 条交易，第 1 张样本表的第 1 条字段规则，请填写字段名"));
+        ((ObjectNode) bundle.path("bindings")).put("2", source.databaseId());
+        mvc.perform(post(destination.api() + "/templates/import").contentType(MediaType.APPLICATION_JSON)
+                        .content(bundle.toString())).andExpect(status().isNotFound());
+        ((ObjectNode) bundle.path("bindings")).remove("2");
+        mvc.perform(post(destination.api() + "/templates/import").contentType(MediaType.APPLICATION_JSON)
+                        .content(bundle.toString())).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("数据源 2")));
+    }
+
+    @Test
+    void scenesAreProjectScopedSnapshotsAndCanBeReusedAfterSourceDeletion() throws Exception {
+        Fixture project = sample();
+        Fixture other = sample();
+        long id = postData(project.api() + "/templates", spec(project.databaseId(), 5, 2, 8)).path("id").asLong();
+        var body = Map.of("templateId", id, "name", "申请场景", "description", "一笔申请，多条工作流");
+        var scene = postData(project.api() + "/scenes", body);
+        long sceneId = scene.path("id").asLong();
+        mvc.perform(post(project.api() + "/scenes").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(body))).andExpect(status().isBadRequest());
+        mvc.perform(get(other.api() + "/scenes")).andExpect(jsonPath("$.data.length()").value(0));
+        mvc.perform(post(other.api() + "/scenes").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(body))).andExpect(status().isNotFound());
+        mvc.perform(delete(other.api() + "/scenes/" + sceneId)).andExpect(status().isNotFound());
+        mvc.perform(put(other.api() + "/scenes/" + sceneId).contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("name", "其他项目")))).andExpect(status().isNotFound());
+        mvc.perform(put(project.api() + "/templates/" + id).contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(spec(project.databaseId(), 1000, 5, 8))))
+                .andExpect(status().isOk());
+        mvc.perform(get(project.api() + "/scenes")).andExpect(jsonPath("$.data[0].config.count").value(5));
+        mvc.perform(delete(project.api() + "/templates/" + id)).andExpect(status().isOk());
+        mvc.perform(put(project.api() + "/scenes/" + sceneId).contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("name", "工作流"))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.config.count").value(5));
+        mvc.perform(get(project.api() + "/scenes")).andExpect(jsonPath("$.data[0].name").value("工作流"));
+        var copied = postData(project.api() + "/templates/import", Map.of("version", 1,
+                "configs", List.of(scene.path("config")), "bindings", Map.of("1", project.databaseId())));
+        assertThat(copied.at("/0/id").asLong()).isNotEqualTo(id);
+        mvc.perform(delete(project.api() + "/scenes/" + sceneId)).andExpect(status().isOk());
+        mvc.perform(get(project.api() + "/templates")).andExpect(jsonPath("$.data.length()").value(1));
+        mvc.perform(get(project.api() + "/jobs")).andExpect(jsonPath("$.data.length()").value(0));
+    }
+
     private long registerBranch(Fixture fixture, String url) throws Exception {
         return json.readTree(mvc.perform(post(fixture.api().replace("data-generation", "business-databases"))
                         .contentType(MediaType.APPLICATION_JSON)
