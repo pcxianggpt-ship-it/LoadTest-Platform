@@ -19,34 +19,6 @@ public class CleanupController {
 
     private final CleanupService cleanupService;
 
-    @PostMapping("/api/projects/{projectId}/business-databases")
-    public ApiResponse<BusinessDatabaseResponse> createBusinessDatabase(
-            @PathVariable Long projectId,
-            @Valid @RequestBody BusinessDatabaseRequest request
-    ) {
-        return ApiResponse.ok(cleanupService.createBusinessDatabase(projectId, request));
-    }
-
-    @GetMapping("/api/projects/{projectId}/business-databases")
-    public ApiResponse<List<BusinessDatabaseResponse>> listBusinessDatabases(@PathVariable Long projectId) {
-        return ApiResponse.ok(cleanupService.listBusinessDatabases(projectId));
-    }
-
-    @PutMapping("/api/projects/{projectId}/business-databases/{databaseId}")
-    public ApiResponse<BusinessDatabaseResponse> updateBusinessDatabase(
-            @PathVariable Long projectId,
-            @PathVariable Long databaseId,
-            @Valid @RequestBody BusinessDatabaseRequest request
-    ) {
-        return ApiResponse.ok(cleanupService.updateBusinessDatabase(projectId, databaseId, request));
-    }
-
-    @DeleteMapping("/api/projects/{projectId}/business-databases/{databaseId}")
-    public ApiResponse<Void> deleteBusinessDatabase(@PathVariable Long projectId, @PathVariable Long databaseId) {
-        cleanupService.deleteBusinessDatabase(projectId, databaseId);
-        return ApiResponse.ok(null);
-    }
-
     @PostMapping("/api/projects/{projectId}/cleanup-plans")
     public ApiResponse<CleanupPlanResponse> createCleanupPlan(
             @PathVariable Long projectId,

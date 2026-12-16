@@ -5,6 +5,7 @@ import com.loadtest.platform.common.NotFoundException;
 import com.loadtest.platform.execution.TestExecution;
 import com.loadtest.platform.execution.TestExecutionMapper;
 import com.loadtest.platform.project.ProjectMapper;
+import com.loadtest.platform.projectconfig.BusinessDatabaseService;
 import com.loadtest.platform.task.TestTask;
 import com.loadtest.platform.task.TestTaskMapper;
 import java.time.OffsetDateTime;
@@ -17,12 +18,10 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class CleanupService {
 
-    private static final List<String> DATABASE_TYPES = List.of("mysql", "oracle");
-
     private final ProjectMapper projectMapper;
     private final TestTaskMapper testTaskMapper;
     private final TestExecutionMapper testExecutionMapper;
-    private final BusinessDatabaseMapper businessDatabaseMapper;
+    private final BusinessDatabaseService businessDatabases;
     private final CleanupPlanMapper cleanupPlanMapper;
     private final CleanupPlanSqlMapper cleanupPlanSqlMapper;
     private final CleanupRunMapper cleanupRunMapper;
@@ -30,50 +29,9 @@ public class CleanupService {
     private final CleanupSqlExecutor cleanupSqlExecutor;
 
     @Transactional
-    public BusinessDatabaseResponse createBusinessDatabase(Long projectId, BusinessDatabaseRequest request) {
-        ensureProjectExists(projectId);
-        validateBusinessDatabaseRequest(request);
-        String now = OffsetDateTime.now().toString();
-        BusinessDatabase database = new BusinessDatabase();
-        database.setProjectId(projectId);
-        apply(database, request);
-        database.setCreatedAt(now);
-        database.setUpdatedAt(now);
-        businessDatabaseMapper.insert(database);
-        return BusinessDatabaseResponse.from(database);
-    }
-
-    public List<BusinessDatabaseResponse> listBusinessDatabases(Long projectId) {
-        ensureProjectExists(projectId);
-        return businessDatabaseMapper.selectList(new LambdaQueryWrapper<BusinessDatabase>()
-                        .eq(BusinessDatabase::getProjectId, projectId)
-                        .orderByAsc(BusinessDatabase::getId))
-                .stream()
-                .map(BusinessDatabaseResponse::from)
-                .toList();
-    }
-
-    @Transactional
-    public BusinessDatabaseResponse updateBusinessDatabase(Long projectId, Long databaseId, BusinessDatabaseRequest request) {
-        ensureProjectExists(projectId);
-        validateBusinessDatabaseRequest(request);
-        BusinessDatabase database = getBusinessDatabase(projectId, databaseId);
-        apply(database, request);
-        database.setUpdatedAt(OffsetDateTime.now().toString());
-        businessDatabaseMapper.updateById(database);
-        return BusinessDatabaseResponse.from(database);
-    }
-
-    @Transactional
-    public void deleteBusinessDatabase(Long projectId, Long databaseId) {
-        getBusinessDatabase(projectId, databaseId);
-        businessDatabaseMapper.deleteById(databaseId);
-    }
-
-    @Transactional
     public CleanupPlanResponse createCleanupPlan(Long projectId, CleanupPlanRequest request) {
         ensureProjectExists(projectId);
-        getBusinessDatabase(projectId, request.getBusinessDatabaseId());
+        businessDatabases.get(projectId, request.getBusinessDatabaseId());
         String now = OffsetDateTime.now().toString();
         CleanupPlan plan = new CleanupPlan();
         plan.setProjectId(projectId);
@@ -99,7 +57,7 @@ public class CleanupService {
     @Transactional
     public CleanupPlanResponse updateCleanupPlan(Long projectId, Long planId, CleanupPlanRequest request) {
         ensureProjectExists(projectId);
-        getBusinessDatabase(projectId, request.getBusinessDatabaseId());
+        businessDatabases.get(projectId, request.getBusinessDatabaseId());
         CleanupPlan plan = getCleanupPlan(projectId, planId);
         String now = OffsetDateTime.now().toString();
         apply(plan, request);
@@ -145,7 +103,7 @@ public class CleanupService {
             markSkipped(execution);
             return execution;
         }
-        BusinessDatabase database = businessDatabaseMapper.selectById(plan.getBusinessDatabaseId());
+        BusinessDatabase database = businessDatabases.find(plan.getProjectId(), plan.getBusinessDatabaseId());
         if (database == null || !"active".equals(database.getStatus())) {
             markFailedWithoutRun(execution, "business database not available");
             return execution;
@@ -183,17 +141,6 @@ public class CleanupService {
         }
         finishRun(run, execution, "success", null);
         return execution;
-    }
-
-    private void apply(BusinessDatabase database, BusinessDatabaseRequest request) {
-        database.setName(request.getName());
-        database.setDatabaseType(request.getDatabaseType());
-        database.setJdbcUrl(request.getJdbcUrl());
-        database.setUsername(request.getUsername());
-        database.setPasswordEncrypted(request.getPasswordEncrypted());
-        database.setStatus(request.getStatus() == null || request.getStatus().isBlank()
-                ? "active"
-                : request.getStatus());
     }
 
     private void apply(CleanupPlan plan, CleanupPlanRequest request) {
@@ -283,17 +230,6 @@ public class CleanupService {
         testExecutionMapper.updateById(execution);
     }
 
-    private BusinessDatabase getBusinessDatabase(Long projectId, Long databaseId) {
-        BusinessDatabase database = businessDatabaseMapper.selectOne(new LambdaQueryWrapper<BusinessDatabase>()
-                .eq(BusinessDatabase::getProjectId, projectId)
-                .eq(BusinessDatabase::getId, databaseId)
-                .last("limit 1"));
-        if (database == null) {
-            throw new NotFoundException("business database not found");
-        }
-        return database;
-    }
-
     private CleanupPlan getCleanupPlan(Long projectId, Long planId) {
         CleanupPlan plan = cleanupPlanMapper.selectOne(new LambdaQueryWrapper<CleanupPlan>()
                 .eq(CleanupPlan::getProjectId, projectId)
@@ -319,9 +255,4 @@ public class CleanupService {
         }
     }
 
-    private void validateBusinessDatabaseRequest(BusinessDatabaseRequest request) {
-        if (!DATABASE_TYPES.contains(request.getDatabaseType())) {
-            throw new IllegalArgumentException("unsupported business database type");
-        }
-    }
 }

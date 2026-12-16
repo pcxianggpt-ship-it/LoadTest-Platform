@@ -13,7 +13,7 @@ public class BusinessDatabaseRequest {
     private String name;
 
     @NotBlank
-    @Pattern(regexp = "mysql|oracle")
+    @Pattern(regexp = "mysql|oracle|tdsql|oceanbase|gaussdb")
     private String databaseType;
 
     @NotBlank

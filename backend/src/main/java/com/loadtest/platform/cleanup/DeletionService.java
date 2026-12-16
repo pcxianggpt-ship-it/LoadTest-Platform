@@ -25,6 +25,7 @@ import com.loadtest.platform.task.TestTaskStepMapper;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -52,12 +53,22 @@ public class DeletionService {
     private final CleanupPlanSqlMapper cleanupPlanSqlMapper;
     private final CleanupRunMapper cleanupRunMapper;
     private final CleanupRunStepMapper cleanupRunStepMapper;
+    private final JdbcTemplate jdbc;
 
     @Value("${loadtest.grafana.image-dir:./data/grafana-images}")
     private String imageDir;
 
     @Transactional
     public void deleteProject(Long projectId) {
+        Long activeGeneration = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM data_generation_jobs WHERE project_id = ?
+                AND status IN ('running', 'committing', 'uncertain')
+                """, Long.class, projectId);
+        if (activeGeneration != null && activeGeneration > 0) {
+            throw new IllegalArgumentException("项目还有运行中或待核对的造数任务");
+        }
+        jdbc.update("DELETE FROM data_generation_jobs WHERE project_id = ?", projectId);
+        jdbc.update("DELETE FROM data_generation_templates WHERE project_id = ?", projectId);
         deleteReportsByProject(projectId);
         for (TestResult result : resultsByProject(projectId)) {
             deleteResult(result.getId());
@@ -71,6 +82,10 @@ public class DeletionService {
         for (CleanupPlan plan : cleanupPlansByProject(projectId)) {
             deleteCleanupPlan(plan.getId());
         }
+        jdbc.update("""
+                DELETE FROM data_generation_sequences
+                WHERE database_id IN (SELECT id FROM business_databases WHERE project_id = ?)
+                """, projectId);
         businessDatabaseMapper.delete(new LambdaQueryWrapper<BusinessDatabase>()
                 .eq(BusinessDatabase::getProjectId, projectId));
         jMeterServerMapper.delete(new LambdaQueryWrapper<JMeterServer>()

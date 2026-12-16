@@ -17,6 +17,7 @@ import {
   type JMeterServerPayload,
 } from "../api/config";
 import { getProject, type Project } from "../api/projects";
+import ProjectBusinessDatabases from "../components/ProjectBusinessDatabases.vue";
 import { setCurrentProjectId } from "../stores/currentProject";
 
 const route = useRoute();
@@ -28,6 +29,14 @@ const project = ref<Project>();
 const sections = ["jmeter", "influxdb", "prometheus", "grafana"] as const;
 type ConfigSection = (typeof sections)[number];
 const activeSection = ref<ConfigSection>("jmeter");
+const businessSection = ref(false);
+const selectedTab = computed<ConfigSection | "business">({
+  get: () => businessSection.value ? "business" : activeSection.value,
+  set: (section) => {
+    businessSection.value = section === "business";
+    if (section !== "business") activeSection.value = section;
+  },
+});
 const prometheusHelpVisible = ref(false);
 const testing = reactive<Partial<Record<ConfigSection, boolean>>>({});
 const saving = reactive<Partial<Record<ConfigSection, boolean>>>({});
@@ -184,6 +193,7 @@ async function loadDetail() {
   loadError.value = false;
   project.value = undefined;
   activeSection.value = "jmeter";
+  businessSection.value = route.query.section === "business";
   for (const section of sections) {
     delete results[section];
     delete saving[section];
@@ -328,6 +338,7 @@ async function saveConfig() {
 }
 
 watch(projectId, loadDetail, { immediate: true });
+watch(() => route.query.section, (section) => { businessSection.value = section === "business"; });
 </script>
 
 <template>
@@ -353,7 +364,7 @@ watch(projectId, loadDetail, { immediate: true });
     </el-alert>
 
     <section v-if="project" class="settings-block config-card" aria-label="服务配置">
-      <el-tabs v-model="activeSection" class="config-tabs">
+      <el-tabs v-model="selectedTab" class="config-tabs">
         <el-tab-pane label="JMeter" name="jmeter">
           <p class="config-description">配置压测执行服务器。测试连接只验证 SSH 登录。</p>
           <el-form label-position="top" :disabled="isBusy('jmeter')" @submit.prevent>
@@ -442,13 +453,16 @@ watch(projectId, loadDetail, { immediate: true });
             </el-form-item>
           </el-form>
         </el-tab-pane>
+        <el-tab-pane label="业务数据源" name="business" lazy>
+          <ProjectBusinessDatabases :key="projectId" :project-id="projectId" />
+        </el-tab-pane>
       </el-tabs>
 
-      <div v-if="activeResult" class="config-test-result">
+      <div v-if="!businessSection && activeResult" class="config-test-result">
         <el-alert :type="activeResult.connected ? 'success' : 'error'" show-icon :closable="false"
           :title="activeResult.connected ? '测试成功' : '测试失败'" :description="activeResult.message" />
       </div>
-      <footer class="config-footer">
+      <footer v-if="!businessSection" class="config-footer">
         <p class="config-hint">测试使用当前填写的配置，不会保存更改。</p>
         <div class="toolbar-actions">
           <el-button :loading="testing[activeSection]" :disabled="saving[activeSection]" @click="testConnection">测试连接</el-button>
