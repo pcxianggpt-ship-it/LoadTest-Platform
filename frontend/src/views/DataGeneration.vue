@@ -12,6 +12,7 @@ import {
 } from "../api/dataGeneration";
 import { listProjects, type Project } from "../api/projects";
 import GenerationCatalog from "../components/GenerationCatalog.vue";
+import ParameterData from "../components/ParameterData.vue";
 import GenerationRules, { enumValues, sequenceRule, type DraftRule } from "../components/GenerationRules.vue";
 import { resolveProjectId, setCurrentProjectId } from "../stores/currentProject";
 
@@ -41,7 +42,7 @@ const projectId = ref<number>();
 const sources = ref<BusinessDatabase[]>([]);
 const templates = ref<GenerationTemplate[]>([]);
 const jobs = ref<GenerationJob[]>([]);
-const activeTab = ref(route.query.tab === "jobs" ? "jobs" : "config");
+const activeTab = ref("config");
 const editingTemplateId = ref<number>();
 const inspection = ref<GenerationInspection[]>([]);
 const preview = ref<GenerationPreview>();
@@ -665,7 +666,9 @@ async function control(job: GenerationJob, action: "pause" | "resume" | "resolve
 
 watch(projectId, loadProject);
 watch(detailId, loadDetail);
-watch(() => route.query.tab, (tab) => { activeTab.value = tab === "jobs" ? "jobs" : "config"; });
+watch(() => route.query.tab, (tab) => {
+  activeTab.value = tab === "parameters" || tab === "jobs" ? tab : "config";
+}, { immediate: true });
 watch(() => route.query.projectId, (id) => {
   if (projects.value.some((project) => project.id === Number(id))) projectId.value = Number(id);
 });
@@ -696,7 +699,7 @@ onUnmounted(() => window.clearInterval(timer));
   <section v-loading="loading" class="page-section">
     <div class="page-toolbar" :class="{ 'detail-toolbar': detailId }">
       <div>
-        <h1>{{ detailId === "new" ? "新增交易造数配置" : detailId ? "交易造数详情" : "数据复制和造数" }}</h1>
+        <h1>{{ detailId === "new" ? "新增交易造数配置" : detailId ? "交易造数详情" : "辅助工具" }}</h1>
       </div>
       <el-select v-if="!detailId" v-model="projectId" placeholder="选择项目" aria-label="选择项目" class="project-select" :disabled="!!busy">
         <el-option v-for="project in projects" :key="project.id" :label="project.name" :value="project.id" />
@@ -912,6 +915,9 @@ onUnmounted(() => window.clearInterval(timer));
               </template>
             </el-table-column>
           </el-table>
+        </el-tab-pane>
+        <el-tab-pane label="参数化数据" name="parameters" lazy>
+          <ParameterData :key="projectId" :project-id="projectId" :sources="activeSources" />
         </el-tab-pane>
       </el-tabs>
     </section>

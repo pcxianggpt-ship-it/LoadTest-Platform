@@ -111,6 +111,30 @@ function base(projectId: number) {
   return `/api/projects/${projectId}/data-generation`;
 }
 
+export interface ParameterExport {
+  id: string;
+  status: "reading" | "packing" | "success" | "failed";
+  rows: number;
+  files: number;
+  columns: string[];
+  error?: string;
+  expiresAt?: string;
+}
+
+export async function startParameterExport(projectId: number, databaseId: number, sql: string) {
+  const response = await http.post<ApiResponse<ParameterExport>>(`${base(projectId)}/parameters`, { databaseId, sql });
+  return response.data.data;
+}
+
+export async function getParameterExport(projectId: number, id: string) {
+  const response = await http.get<ApiResponse<ParameterExport>>(`${base(projectId)}/parameters/${id}`);
+  return response.data.data;
+}
+
+export function parameterDownloadUrl(projectId: number, id: string) {
+  return http.getUri({ url: `${base(projectId)}/parameters/${id}/download` });
+}
+
 export async function inspectGeneration(projectId: number, spec: GenerationSpec) {
   const response = await http.post<ApiResponse<GenerationInspection[]>>(`${base(projectId)}/inspect`, spec, { timeout: 90000 });
   return response.data.data;

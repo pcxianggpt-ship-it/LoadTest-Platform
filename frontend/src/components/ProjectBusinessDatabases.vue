@@ -113,7 +113,7 @@ onMounted(load);
 <template>
   <div v-loading="loading">
     <div class="block-toolbar">
-      <p class="config-description">数据清理和数据复制造数共用项目业务数据源。</p>
+      <p class="config-description">数据清理、数据复制造数和参数化数据导出共用项目业务数据源。</p>
       <el-button type="primary" @click="open()">新增数据源</el-button>
     </div>
     <el-table :data="databases" border stripe empty-text="尚未配置业务数据源">
