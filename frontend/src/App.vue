@@ -10,6 +10,7 @@ const navigation = [
   { path: "/", label: "项目管理", icon: "M3 7h6l2-3h10v16H3V7Z" },
   { path: "/tasks", label: "任务管理", icon: "M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1" },
   { path: "/cleanup", label: "数据清理", icon: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5" },
+  { path: "/tools", label: "辅助工具", icon: "M9 3h6M10 3v7l-5 8a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-8V3M8 15h8" },
   { path: "/executions", label: "执行管理", icon: "m9 5 11 7-11 7V5Z" },
   { path: "/results", label: "结果归档分析", icon: "M4 20V4M4 20h16M8 16v-5M13 16V7M18 16v-8" },
   { path: "/reports", label: "报告生成", icon: "M14 3H5v18h14V8l-5-5ZM14 3v5h5M9 12h6M9 16h6" },
@@ -20,6 +21,9 @@ const activeMenu = computed(() => {
   }
   if (route.path.startsWith("/cleanup")) {
     return "/cleanup";
+  }
+  if (route.path.startsWith("/tools")) {
+    return "/tools";
   }
   if (route.path.startsWith("/executions") || route.path.includes("/executions")) {
     return "/executions";

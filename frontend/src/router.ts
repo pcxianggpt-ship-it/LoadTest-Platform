@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from "vue-router";
 import CleanupManager from "./views/CleanupManager.vue";
+import DataGeneration from "./views/DataGeneration.vue";
 import ExecutionList from "./views/ExecutionList.vue";
 import ProjectDetail from "./views/ProjectDetail.vue";
 import ProjectList from "./views/ProjectList.vue";
@@ -47,6 +48,16 @@ export const router = createRouter({
       path: "/cleanup",
       name: "cleanup-manager",
       component: CleanupManager,
+    },
+    {
+      path: "/tools",
+      name: "data-generation",
+      component: DataGeneration,
+    },
+    {
+      path: "/tools/generation/:templateId",
+      name: "data-generation-detail",
+      component: DataGeneration,
     },
     {
       path: "/projects/:projectId/executions",

@@ -18,6 +18,8 @@ public class FrontendWebConfig implements WebMvcConfigurer {
                 "/tasks/new",
                 "/tasks/{taskId}/edit",
                 "/cleanup",
+                "/tools",
+                "/tools/generation/{templateId}",
                 "/executions",
                 "/results",
                 "/results/{resultId}",
