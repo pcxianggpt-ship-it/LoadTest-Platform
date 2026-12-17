@@ -41,7 +41,7 @@ class FrontendWebConfigTest {
     @ValueSource(strings = {
             "/", "/index.html", "/projects/1", "/projects/1/tasks/new", "/projects/1/executions",
             "/tasks", "/tasks/new", "/tasks/1/edit", "/cleanup", "/executions",
-            "/tools", "/tools/generation/new", "/tools/generation/1?projectId=1",
+            "/tools", "/tools/generation", "/tools/cases", "/tools/cases/new", "/tools/cases/1", "/tools/parameters", "/tools/generation/new", "/tools/generation/1?projectId=1",
             "/results", "/results/1", "/reports", "/reports/1?refresh=true"
     })
     void servesFrontendPages(String path) {

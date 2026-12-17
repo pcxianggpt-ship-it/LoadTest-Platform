@@ -50,8 +50,31 @@ export interface GenerationArchive {
   configs: GenerationSpec[];
 }
 
+export interface CaseFolder {
+  id: number;
+  name: string;
+  parentId: number | null;
+}
+
+export type FolderNode = { value: number; label: string; children: FolderNode[] };
+
+export function caseFolderTree(folders: CaseFolder[], exclude?: number) {
+  const nodes = new Map<number, FolderNode>();
+  const roots: FolderNode[] = [];
+  for (const item of folders) {
+    nodes.set(item.id, { value: item.id, label: item.name, children: [] });
+  }
+  for (const item of folders) {
+    if (item.id === exclude) continue;
+    const parent = item.parentId ? nodes.get(item.parentId) : undefined;
+    (parent?.children ?? roots).push(nodes.get(item.id)!);
+  }
+  return roots;
+}
+
 export interface GenerationScene {
   id: number;
+  folderId: number | null;
   name: string;
   description: string;
   config: GenerationSpec;
@@ -175,21 +198,47 @@ export async function importGenerationTemplates(projectId: number, archive: Gene
   return response.data.data;
 }
 
-export async function listGenerationScenes(projectId: number) {
-  const response = await http.get<ApiResponse<GenerationScene[]>>(`${base(projectId)}/scenes`);
+export async function listCaseFolders() {
+  const response = await http.get<ApiResponse<CaseFolder[]>>("/api/data-generation/folders");
   return response.data.data;
 }
 
-export async function saveGenerationScene(projectId: number, input: { name: string; description: string; templateId?: number }, id?: number) {
-  const url = `${base(projectId)}/scenes`;
-  const response = id === undefined
-    ? await http.post<ApiResponse<GenerationScene>>(url, input)
-    : await http.put<ApiResponse<GenerationScene>>(`${url}/${id}`, input);
+export async function saveCaseFolder(folder: { id?: number; name: string; parentId: number | null }) {
+  const url = "/api/data-generation/folders";
+  const response = folder.id
+    ? await http.put<ApiResponse<CaseFolder>>(url + "/" + folder.id, folder)
+    : await http.post<ApiResponse<CaseFolder>>(url, folder);
   return response.data.data;
 }
 
-export async function deleteGenerationScene(projectId: number, id: number) {
-  await http.delete(`${base(projectId)}/scenes/${id}`);
+export async function deleteCaseFolder(id: number) {
+  await http.delete("/api/data-generation/folders/" + id);
+}
+
+export async function listGenerationScenes() {
+  const response = await http.get<ApiResponse<GenerationScene[]>>("/api/data-generation/scenes");
+  return response.data.data;
+}
+
+export async function getGenerationScene(id: number) {
+  const response = await http.get<ApiResponse<GenerationScene>>(`/api/data-generation/scenes/${id}`);
+  return response.data.data;
+}
+
+type CaseInput = Pick<GenerationScene, "name" | "description" | "folderId">;
+
+export async function saveTemplateAsCase(projectId: number, input: CaseInput & { templateId: number }) {
+  await http.post(`${base(projectId)}/scenes`, input);
+}
+
+export async function saveGenerationScene(input: CaseInput & { config: GenerationSpec }, id?: number) {
+  const url = "/api/data-generation/scenes";
+  if (id == null) await http.post(url, input);
+  else await http.put(`${url}/${id}`, input);
+}
+
+export async function deleteGenerationScene(id: number) {
+  await http.delete(`/api/data-generation/scenes/${id}`);
 }
 
 export async function listGenerationJobs(projectId: number) {

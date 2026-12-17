@@ -51,6 +51,30 @@ export const router = createRouter({
     },
     {
       path: "/tools",
+      redirect: (to) => {
+        const { tab, ...query } = to.query;
+        if (tab === "parameters") return { name: "parameter-files", query };
+        if (tab === "scenes") return { name: "generation-cases" };
+        return { name: "data-generation", query: to.query };
+      },
+    },
+    {
+      path: "/tools/cases",
+      name: "generation-cases",
+      component: DataGeneration,
+    },
+    {
+      path: "/tools/cases/:templateId",
+      name: "generation-case-detail",
+      component: DataGeneration,
+    },
+    {
+      path: "/tools/parameters",
+      name: "parameter-files",
+      component: DataGeneration,
+    },
+    {
+      path: "/tools/generation",
       name: "data-generation",
       component: DataGeneration,
     },

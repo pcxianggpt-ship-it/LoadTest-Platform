@@ -5,6 +5,7 @@ import { computed, h, nextTick, onMounted, onUnmounted, reactive, ref, watch } f
 import { useRoute, useRouter } from "vue-router";
 import { listBusinessDatabases, type BusinessDatabase } from "../api/businessDatabases";
 import {
+  caseFolderTree, getGenerationScene, listCaseFolders, saveGenerationScene, type CaseFolder,
   controlGenerationJob, deleteGenerationTemplate, inspectGeneration, listGenerationJobs,
   listGenerationTemplates, previewGeneration, saveGenerationTemplate, startGeneration,
   type GenerationDeletion, type GenerationInspection, type GenerationJob, type GenerationPreview, type GenerationRule,
@@ -43,6 +44,11 @@ const sources = ref<BusinessDatabase[]>([]);
 const templates = ref<GenerationTemplate[]>([]);
 const jobs = ref<GenerationJob[]>([]);
 const activeTab = ref("config");
+const isLibrary = computed(() => route.path.startsWith("/tools/cases"));
+const caseFolders = ref<CaseFolder[]>([]);
+const folderTree = computed(() => caseFolderTree(caseFolders.value));
+const caseInfo = reactive({ name: "", description: "", folderId: undefined as number | undefined });
+const isParameters = computed(() => route.name === "parameter-files");
 const editingTemplateId = ref<number>();
 const inspection = ref<GenerationInspection[]>([]);
 const preview = ref<GenerationPreview>();
@@ -66,7 +72,12 @@ const ruleValidation = {
 
 const activeSources = computed(() => sources.value.filter((source) => source.status === "active"));
 const sourcesById = computed(() => new Map(sources.value.map((source) => [source.id, source.name])));
-const detailMissing = computed(() => detailId.value !== "new" && !editingTemplateId.value && !loading.value);
+const detailMissing = computed(() => !!loadError.value || (detailId.value !== "new" && !editingTemplateId.value && !loading.value));
+const pageTitle = computed(() => {
+  if (isLibrary.value) return detailId.value === "new" ? "新增案例" : detailId.value ? "编辑案例" : "案例库";
+  if (isParameters.value) return "参数化文件";
+  return detailId.value === "new" ? "新增交易造数配置" : detailId.value ? "交易造数详情" : "数据配置";
+});
 const form = reactive({
   name: "",
   transactionCode: "",
@@ -90,7 +101,8 @@ function newTable(): DraftTable {
 }
 
 function newGroup(): DraftGroup {
-  return { databaseId: activeSources.value.length === 1 ? activeSources.value[0].id : undefined, tables: [{ ...newTable(), count: 100 }] };
+  const databaseId = isLibrary.value ? 1 : activeSources.value.length === 1 ? activeSources.value[0].id : undefined;
+  return { databaseId, tables: [{ ...newTable(), count: 100 }] };
 }
 
 function selectTable(group: DraftGroup, index: number) {
@@ -170,7 +182,11 @@ function parentOptions(group: DraftGroup, index: number) {
 
 function parentLabel(parent: DraftTable) {
   const id = groupFor(parent.uid)?.databaseId;
-  return parent.name + " · " + (id ? sourcesById.value.get(id) : "未选择数据源");
+  return parent.name + " · " + (id ? sourceLabel(id) : "未选择数据源");
+}
+
+function sourceLabel(id: number) {
+  return isLibrary.value ? "数据源 " + id : sourcesById.value.get(id) ?? "已删除";
 }
 
 function draftRule(rule: GenerationRule): DraftRule {
@@ -260,6 +276,7 @@ function reset() {
 }
 
 async function loadProject(id?: number) {
+  const parametersOnly = isParameters.value;
   sources.value = [];
   templates.value = [];
   jobs.value = [];
@@ -269,24 +286,53 @@ async function loadProject(id?: number) {
   loading.value = true;
   try {
     const [sourceList, templateList, jobList] = await Promise.all([
-      listBusinessDatabases(id), listGenerationTemplates(id), listGenerationJobs(id),
+      listBusinessDatabases(id),
+      parametersOnly ? [] : listGenerationTemplates(id),
+      parametersOnly ? [] : listGenerationJobs(id),
     ]);
-    if (projectId.value !== id) return;
+    if (projectId.value !== id || parametersOnly !== isParameters.value) return;
     sources.value = sourceList;
     templates.value = templateList;
     jobs.value = jobList;
     loadDetail();
   } catch (error) {
-    if (projectId.value === id) ElMessage.error(explain(error, "项目造数配置加载失败"));
+    if (projectId.value === id && parametersOnly === isParameters.value) {
+      ElMessage.error(explain(error, parametersOnly ? "加载业务数据源失败" : "项目造数配置加载失败"));
+    }
   } finally {
-    if (projectId.value === id) loading.value = false;
+    if (projectId.value === id && parametersOnly === isParameters.value) loading.value = false;
+  }
+}
+
+async function loadCase() {
+  loading.value = true;
+  reset();
+  try {
+    const [folders, scene] = await Promise.all([
+      listCaseFolders(), detailId.value === "new" ? undefined : getGenerationScene(Number(detailId.value)),
+    ]);
+    caseFolders.value = folders;
+    caseInfo.folderId = folders.find((item) => item.id === (scene ? scene.folderId : Number(route.query.folderId)))?.id;
+    if (scene) {
+      caseInfo.name = scene.name;
+      caseInfo.description = scene.description;
+      populateForm(scene);
+      if (form.name === scene.name) form.name = "";
+    }
+  } catch (error) {
+    loadError.value = explain(error, "加载案例失败");
+  } finally {
+    loading.value = false;
   }
 }
 
 function loadDetail() {
   reset();
   const template = templates.value.find((item) => String(item.id) === detailId.value);
-  if (!template) return;
+  if (template) populateForm(template);
+}
+
+function populateForm(template: GenerationTemplate) {
   editingTemplateId.value = template.id;
   const config = template.config;
   form.name = config.name;
@@ -335,7 +381,7 @@ function loadDetail() {
     if (new Set(sources).size === 1) {
       group.databaseId = sources[0];
     } else {
-      group.previousSources = group.tables.map((table, i) => table.name + "（" + (sourcesById.value.get(sources[i]!) ?? "已删除") + "）").join("、");
+      group.previousSources = group.tables.map((table, i) => table.name + "（" + sourceLabel(sources[i]!) + "）").join("、");
     }
   }
   form.groups = groups;
@@ -343,10 +389,10 @@ function loadDetail() {
 }
 
 function payload(forInspection = false): GenerationSpec | undefined {
-  const name = form.name.trim();
+  const name = form.name.trim() || (isLibrary.value ? caseInfo.name.trim() : "");
   const transactionCode = form.transactionCode.trim();
-  if (!projectId.value) return;
-  if (!forInspection && (!name || !transactionCode)) {
+  if (!isLibrary.value && !projectId.value) return;
+  if (!isLibrary.value && !forInspection && (!name || !transactionCode)) {
     ElMessage.warning("请填写交易编码和交易名称");
     return;
   }
@@ -361,9 +407,12 @@ function payload(forInspection = false): GenerationSpec | undefined {
   }
   for (const [groupIndex, group] of form.groups.entries()) {
     const label = "第 " + (groupIndex + 1) + " 组";
-    if (!activeSources.value.some((source) => source.id === group.databaseId)) {
+    const validSource = isLibrary.value
+      ? Number.isSafeInteger(group.databaseId) && (group.databaseId ?? 0) > 0
+      : activeSources.value.some((source) => source.id === group.databaseId);
+    if (!validSource) {
       showGroup(group);
-      ElMessage.warning("请为" + label + "选择已启用的数据源");
+      ElMessage.warning("请为" + label + (isLibrary.value ? "填写有效的数据源编号" : "选择已启用的数据源"));
       return;
     }
     for (const [index, table] of group.tables.entries()) {
@@ -530,6 +579,25 @@ async function showPreview() {
   }
 }
 
+async function saveCase() {
+  if (!caseInfo.name.trim()) return ElMessage.warning("请填写案例名称");
+  const config = await validatedConfig();
+  if (!config) return;
+  busy.value = "save";
+  errorText.value = "";
+  try {
+    await saveGenerationScene({
+      name: caseInfo.name.trim(), description: caseInfo.description.trim(), folderId: caseInfo.folderId ?? null, config,
+    }, editingTemplateId.value);
+    ElMessage.success("案例已保存");
+    await router.replace({ name: "generation-cases" });
+  } catch (error) {
+    errorText.value = explain(error, "保存案例失败");
+  } finally {
+    busy.value = "";
+  }
+}
+
 async function saveTemplate() {
   const spec = await validatedConfig();
   const id = projectId.value;
@@ -664,10 +732,10 @@ async function control(job: GenerationJob, action: "pause" | "resume" | "resolve
   }
 }
 
-watch(projectId, loadProject);
+watch([projectId, isParameters], ([id]) => loadProject(id));
 watch(detailId, loadDetail);
-watch(() => route.query.tab, (tab) => {
-  activeTab.value = tab === "parameters" || tab === "jobs" ? tab : "config";
+watch(() => [route.name, route.query.tab], () => {
+  activeTab.value = route.query.tab === "jobs" ? "jobs" : "config";
 }, { immediate: true });
 watch(() => route.query.projectId, (id) => {
   if (projects.value.some((project) => project.id === Number(id))) projectId.value = Number(id);
@@ -682,6 +750,10 @@ watch(writeOptions, (options) => {
 watch(() => form.groups.flatMap((group) => [group.databaseId, ...group.tables.flatMap((table) => [table.name, table.query])]).join("\0"),
   () => { inspection.value = []; });
 onMounted(async () => {
+  if (isLibrary.value) {
+    if (detailId.value) await loadCase();
+    return;
+  }
   try {
     projects.value = await listProjects();
     projectId.value = resolveProjectId(projects.value, Number(route.query.projectId));
@@ -689,7 +761,7 @@ onMounted(async () => {
     ElMessage.error(explain(error, "项目列表加载失败"));
   }
   timer = window.setInterval(() => {
-    if (!detailId.value && activeTab.value === "jobs" && projectId.value) void refreshJobs(projectId.value);
+    if (route.name === "data-generation" && activeTab.value === "jobs" && projectId.value) void refreshJobs(projectId.value);
   }, 2000);
 });
 onUnmounted(() => window.clearInterval(timer));
@@ -699,29 +771,55 @@ onUnmounted(() => window.clearInterval(timer));
   <section v-loading="loading" class="page-section">
     <div class="page-toolbar" :class="{ 'detail-toolbar': detailId }">
       <div>
-        <h1>{{ detailId === "new" ? "新增交易造数配置" : detailId ? "交易造数详情" : "辅助工具" }}</h1>
+        <h1>{{ pageTitle }}</h1>
       </div>
-      <el-select v-if="!detailId" v-model="projectId" placeholder="选择项目" aria-label="选择项目" class="project-select" :disabled="!!busy">
+      <el-select v-if="!isLibrary && !detailId" v-model="projectId" placeholder="选择项目" aria-label="选择项目" class="project-select" :disabled="!!busy">
         <el-option v-for="project in projects" :key="project.id" :label="project.name" :value="project.id" />
       </el-select>
-      <div v-else class="toolbar-actions">
-        <el-button :disabled="!!busy" @click="router.push(listRoute())">返回列表</el-button>
-        <el-button v-if="!detailMissing" type="primary" :loading="busy === 'inspect'" :disabled="!!busy || !activeSources.length"
+      <div v-else-if="detailId" class="toolbar-actions">
+        <el-button :disabled="!!busy" @click="router.push(isLibrary ? { name: 'generation-cases' } : listRoute())">返回列表</el-button>
+        <el-button v-if="isLibrary && !detailMissing" type="primary" :loading="busy === 'save'" :disabled="loading" @click="saveCase">保存案例</el-button>
+        <el-button v-else-if="!isLibrary && !detailMissing" type="primary" :loading="busy === 'inspect'" :disabled="!!busy || !activeSources.length"
           @click="inspect">读取样本字段</el-button>
       </div>
     </div>
 
-    <el-empty v-if="!projectId" description="请先创建或选择项目" />
+    <section v-if="isLibrary && !detailId" class="settings-block">
+      <GenerationCatalog scenes :disabled="!!busy" />
+    </section>
+    <el-empty v-else-if="!isLibrary && !projectId" description="请先创建或选择项目" />
+    <section v-else-if="isParameters && projectId" class="settings-block">
+      <ParameterData :key="projectId" :project-id="projectId" :sources="activeSources" />
+    </section>
     <section v-else-if="detailId" class="settings-block detail-panel">
       <el-empty v-if="detailMissing" :description="loadError || '当前项目中找不到该交易造数配置'" />
       <template v-else>
-          <el-alert v-if="activeSources.length === 0 && !loading" type="info" :closable="false" show-icon>
+          <el-alert v-if="!isLibrary && activeSources.length === 0 && !loading" type="info" :closable="false" show-icon>
             <template #title>请在<router-link :to="dbLink">项目管理</router-link>中配置并启用业务数据源。</template>
           </el-alert>
           <el-alert v-if="sampleWarning" class="sample-warning" type="warning" show-icon :closable="false" :title="sampleWarning" />
           <el-alert v-if="errorText" id="generation-error" type="error" show-icon :closable="false" :title="errorText" />
           <el-form ref="detailsForm" :model="form" label-position="top" size="small" :disabled="!!busy">
-            <div class="generation-grid">
+            <template v-if="isLibrary">
+              <el-alert type="info" :closable="false" show-icon title="案例全系统可见、可编辑。请检查取样条件和固定值，避免写入敏感信息。" />
+              <div class="generation-grid">
+                <el-form-item label="案例目录">
+                  <el-tree-select v-model="caseInfo.folderId" :data="folderTree" filterable clearable check-strictly default-expand-all
+                    placeholder="未分类" aria-label="案例目录" />
+                </el-form-item>
+                <el-form-item label="案例名称" required>
+                  <el-input v-model="caseInfo.name" maxlength="120" placeholder="例如 企业客户开户与审批" />
+                </el-form-item>
+                <el-form-item label="每批主表记录数" required>
+                  <el-input-number v-model="form.batchSize" :min="1" :max="10000" :precision="0" :controls="false" />
+                </el-form-item>
+              </div>
+              <el-form-item label="案例说明">
+                <el-input v-model="caseInfo.description" type="textarea" :autosize="{ minRows: 1, maxRows: 6 }" maxlength="1000"
+                  placeholder="说明适用场景、关联关系和需要调整的参数" />
+              </el-form-item>
+            </template>
+            <div v-else class="generation-grid">
               <el-form-item label="交易编码" required><el-input v-model="form.transactionCode" maxlength="120" placeholder="例如 BA_APPLY" /></el-form-item>
               <el-form-item label="交易名称" required><el-input v-model="form.name" maxlength="120" placeholder="例如 业务申请" /></el-form-item>
               <el-form-item label="每批主表记录数" required>
@@ -735,6 +833,7 @@ onUnmounted(() => window.clearInterval(timer));
 
             <div class="block-toolbar sample-bar">
               <h2>样本表 <small>{{ form.groups.length }} 组 · {{ tableCount }} 张表</small></h2>
+              <span v-if="isLibrary" class="rule-hint">相同编号共用一个数据源，引用案例时再绑定实际数据库。</span>
               <div class="toolbar-actions">
                 <el-button type="primary" plain :disabled="tableCount >= 30" @click="addGroup">添加主表</el-button>
               </div>
@@ -743,8 +842,10 @@ onUnmounted(() => window.clearInterval(timer));
               :id="'group-' + group.tables[0].uid" class="generation-table-card sample-group" :aria-label="'第 ' + (groupIndex + 1) + ' 组'">
               <div class="group-bar">
                 <strong>第 {{ groupIndex + 1 }} 组</strong>
-                <el-form-item label="数据源" required label-position="left" class="group-source">
-                  <el-select v-model="group.databaseId" filterable placeholder="选择组内数据源" :aria-label="'第 ' + (groupIndex + 1) + ' 组数据源'">
+                <el-form-item :label="isLibrary ? '数据源编号' : '数据源'" required label-position="left" class="group-source">
+                  <el-input-number v-if="isLibrary" v-model="group.databaseId" :min="1" :max="Number.MAX_SAFE_INTEGER" :precision="0"
+                    :aria-label="'第 ' + (groupIndex + 1) + ' 组数据源编号'" />
+                  <el-select v-else v-model="group.databaseId" filterable placeholder="选择组内数据源" :aria-label="'第 ' + (groupIndex + 1) + ' 组数据源'">
                     <el-option v-for="source in sources" :key="source.id" :value="source.id" :disabled="source.status !== 'active'"
                       :label="source.name + ' · ' + source.databaseType" />
                   </el-select>
@@ -773,7 +874,7 @@ onUnmounted(() => window.clearInterval(timer));
                     </el-form-item>
                     <GenerationRules :rules="table.keyRules" :path="'groups.' + groupIndex + '.tables.' + index + '.keyRules'"
                       :columns="inspected(table)?.columns ?? []" :excluded="[...table.rules.flatMap((rule) => rule.columns), ...table.links.map((link) => link.column)]" primary>
-                      <small v-if="!inspected(table) && !table.keyRules.length">读取样本字段后自动识别</small>
+                      <small v-if="!inspected(table) && !table.keyRules.length">{{ isLibrary ? "可手动添加主键字段" : "读取样本字段后自动识别" }}</small>
                       <small v-else-if="inspected(table) && !inspected(table)?.primaryKeys?.length">未识别到主键，可手动添加</small>
                       <small v-else-if="!table.keyRules.length">{{ inspected(table)?.primaryKeys?.join("、") }}</small>
                     </GenerationRules>
@@ -825,7 +926,7 @@ onUnmounted(() => window.clearInterval(timer));
             </section>
           </el-form>
 
-          <div class="toolbar-actions generation-actions">
+          <div v-if="!isLibrary" class="toolbar-actions generation-actions">
             <el-segmented v-model="writeMode" :options="['全部表', '按表重造']" :disabled="!!busy" aria-label="写入范围" />
             <el-select v-if="writeMode === '按表重造'" v-model="selectedTables" class="write-selection"
               aria-label="重造表" multiple filterable reserve-keyword collapse-tags collapse-tags-tooltip
@@ -862,9 +963,9 @@ onUnmounted(() => window.clearInterval(timer));
 
     <section v-else class="settings-block">
       <el-tabs v-model="activeTab">
-        <el-tab-pane v-for="tab in ['config', 'scenes']" :key="tab" :label="tab === 'config' ? '交易造数配置' : '场景模板'" :name="tab">
-          <GenerationCatalog v-if="activeTab === tab" :key="projectId" :project-id="projectId" :templates="templates"
-            :sources="sources" :scenes="tab === 'scenes'" :disabled="!!busy"
+        <el-tab-pane label="交易造数配置" name="config">
+          <GenerationCatalog :key="projectId" :project-id="projectId" :templates="templates"
+            :sources="sources" :scenes="false" :disabled="!!busy"
             @open="router.push(detailRoute($event))" @remove="removeTemplate" @imported="addImported" />
         </el-tab-pane>
 
@@ -915,9 +1016,6 @@ onUnmounted(() => window.clearInterval(timer));
               </template>
             </el-table-column>
           </el-table>
-        </el-tab-pane>
-        <el-tab-pane label="参数化数据" name="parameters" lazy>
-          <ParameterData :key="projectId" :project-id="projectId" :sources="activeSources" />
         </el-tab-pane>
       </el-tabs>
     </section>
