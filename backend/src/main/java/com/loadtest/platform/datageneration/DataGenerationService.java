@@ -70,15 +70,19 @@ public class DataGenerationService {
                 (row, index) -> new Template(row.getLong(1), decode(row.getString(2), GenerationSpec.class)), projectId);
     }
 
+    private void validateConfiguration(GenerationSpec spec) {
+        engine.validateTablePlan(spec);
+        for (GenerationSpec.Table table : spec.tables()) {
+            GenerationEngine.sampleQuery(table.name(), table.query());
+        }
+    }
+
     public Template saveTemplate(long projectId, Long templateId, GenerationSpec spec) {
         String code = transactionCode(spec);
         databases.get(projectId, spec.databaseId());
         spec.tables().stream().map(GenerationSpec.Table::databaseId).filter(id -> id != null && !id.equals(spec.databaseId()))
                 .distinct().forEach(id -> databases.get(projectId, id));
-        engine.validateTablePlan(spec);
-        for (GenerationSpec.Table table : spec.tables()) {
-            GenerationEngine.sampleQuery(table.name(), table.query());
-        }
+        validateConfiguration(spec);
         GenerationSpec config = new GenerationSpec(spec.name(), code, spec.databaseId(), spec.count(), spec.batchSize(),
                 spec.tables(), spec.sharedFields());
         if (templateId == null) {
@@ -122,7 +126,9 @@ public class DataGenerationService {
     }
 
     public record Archive(int version, List<GenerationSpec> configs) {}
-    public record Scene(long id, String name, String description, GenerationSpec config, String updatedAt) {}
+    public record Folder(long id, Long parentId, String name) {}
+    public record Scene(long id, Long folderId, String name, String description,
+                        GenerationSpec config, String updatedAt) {}
 
     private GenerationSpec remap(GenerationSpec spec, LongUnaryOperator database) {
         var tables = spec.tables().stream().map(table -> {
@@ -170,47 +176,119 @@ public class DataGenerationService {
         }).toList();
     }
 
-    public List<Scene> scenes(long projectId) {
-        return jdbc.query("""
-                SELECT id, name, description, config_json, updated_at FROM data_generation_scenes
-                WHERE project_id = ? ORDER BY updated_at DESC, id DESC
-                """, (row, index) -> new Scene(row.getLong(1), row.getString(2), row.getString(3),
-                decode(row.getString(4), GenerationSpec.class), row.getString(5)), projectId);
+    private Long nullableId(ResultSet row, int column) throws SQLException {
+        long id = row.getLong(column);
+        return row.wasNull() ? null : id;
+    }
+
+    public List<Folder> folders() {
+        return jdbc.query("SELECT id, parent_id, name FROM data_generation_folders ORDER BY name, id",
+                (row, index) -> new Folder(row.getLong(1), nullableId(row, 2), row.getString(3)));
+    }
+
+    private void requireFolder(Long id) {
+        if (id != null && !Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM data_generation_folders WHERE id = ?)", Boolean.class, id))) {
+            throw new NotFoundException("案例目录不存在，请刷新后重试");
+        }
     }
 
     @Transactional
-    public Scene saveScene(long projectId, Long sceneId, Long templateId, String name, String description) {
+    public Folder saveFolder(Long id, Long parentId, String name) {
+        String title = name == null ? "" : name.strip();
+        if (title.isEmpty() || title.length() > 120) {
+            throw new IllegalArgumentException("目录名称须为 1 至 120 个字符");
+        }
+        requireFolder(parentId);
+        if (id == null) {
+            id = jdbc.query("""
+                    INSERT INTO data_generation_folders(parent_id, name) VALUES (?, ?)
+                    ON CONFLICT DO NOTHING RETURNING id
+                    """, (row, index) -> row.getLong(1), parentId, title)
+                    .stream().findFirst().orElseThrow(() -> new IllegalArgumentException("同一层级已有同名目录"));
+        } else {
+            requireFolder(id);
+            if (parentId != null && Boolean.TRUE.equals(jdbc.queryForObject("""
+                    WITH RECURSIVE descendants(id) AS (
+                        SELECT id FROM data_generation_folders WHERE id = ?
+                        UNION SELECT f.id FROM data_generation_folders f JOIN descendants d ON f.parent_id = d.id
+                    ) SELECT EXISTS(SELECT 1 FROM descendants WHERE id = ?)
+                    """, Boolean.class, id, parentId))) {
+                throw new IllegalArgumentException("不能将目录移到自身或其子目录中");
+            }
+            if (jdbc.update("UPDATE OR IGNORE data_generation_folders SET name = ?, parent_id = ? WHERE id = ?",
+                    title, parentId, id) == 0) {
+                throw new IllegalArgumentException("同一层级已有同名目录");
+            }
+        }
+        return new Folder(id, parentId, title);
+    }
+
+    @Transactional
+    public void deleteFolder(long id) {
+        requireFolder(id);
+        if (jdbc.update("""
+                DELETE FROM data_generation_folders WHERE id = ?
+                AND NOT EXISTS (SELECT 1 FROM data_generation_folders WHERE parent_id = ?)
+                AND NOT EXISTS (SELECT 1 FROM data_generation_cases WHERE folder_id = ?)
+                """, id, id, id) == 0) {
+            throw new IllegalArgumentException("目录中仍有子目录或案例，请先移走内容");
+        }
+    }
+
+    private static final String CASE_SELECT =
+            "SELECT id, folder_id, name, description, config_json, updated_at FROM data_generation_cases";
+
+    private Scene readScene(ResultSet row, int index) throws SQLException {
+        return new Scene(row.getLong(1), nullableId(row, 2), row.getString(3), row.getString(4),
+                decode(row.getString(5), GenerationSpec.class), row.getString(6));
+    }
+
+    public List<Scene> scenes() {
+        return jdbc.query(CASE_SELECT + " ORDER BY updated_at DESC, id DESC", this::readScene);
+    }
+
+    public Scene scene(long id) {
+        return jdbc.query(CASE_SELECT + " WHERE id = ?", this::readScene, id)
+                .stream().findFirst().orElseThrow(() -> new NotFoundException("案例不存在"));
+    }
+
+    @Transactional
+    public Scene saveFromTemplate(long projectId, Long sceneId, Long templateId, Long folderId, String name, String description) {
+        if (templateId == null && sceneId == null) {
+            throw new IllegalArgumentException("请选择要保存为案例的交易");
+        }
+        GenerationSpec config = templateId == null ? scene(sceneId).config()
+                : exportTemplates(projectId, List.of(templateId)).configs().get(0);
+        return saveScene(sceneId, folderId, name, description, config);
+    }
+
+    @Transactional
+    public Scene saveScene(Long sceneId, Long folderId, String name, String description, GenerationSpec config) {
+        requireFolder(folderId);
+        validateConfiguration(config);
         String title = name.strip();
         String notes = description == null ? "" : description.strip();
         String updated = now();
-        GenerationSpec config;
-        if (templateId != null) {
-            config = exportTemplates(projectId, List.of(templateId)).configs().get(0);
-        } else if (sceneId != null) {
-            config = jdbc.query("SELECT config_json FROM data_generation_scenes WHERE project_id = ? AND id = ?",
-                    (row, index) -> decode(row.getString(1), GenerationSpec.class), projectId, sceneId)
-                    .stream().findFirst().orElseThrow(() -> new NotFoundException("场景模板不存在"));
-        } else {
-            throw new IllegalArgumentException("请选择要保存为场景模板的交易");
-        }
         if (sceneId == null) {
             sceneId = jdbc.query("""
-                    INSERT INTO data_generation_scenes (project_id, name, description, config_json, updated_at)
-                    VALUES (?, ?, ?, ?, ?) ON CONFLICT (project_id, name) DO NOTHING RETURNING id
-                    """, (row, index) -> row.getLong(1), projectId, title, notes, encode(config), updated)
-                    .stream().findFirst().orElseThrow(() -> new IllegalArgumentException("当前项目已有同名场景模板"));
+                    INSERT INTO data_generation_cases (folder_id, name, description, config_json, updated_at)
+                    VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id
+                    """, (row, index) -> row.getLong(1), folderId, title, notes, encode(config), updated)
+                    .stream().findFirst().orElseThrow(() -> new IllegalArgumentException("当前目录已有同名案例"));
         } else if (jdbc.update("""
-                UPDATE OR IGNORE data_generation_scenes SET name = ?, description = ?, config_json = ?, updated_at = ?
-                WHERE project_id = ? AND id = ?
-                """, title, notes, encode(config), updated, projectId, sceneId) == 0) {
-            throw new IllegalArgumentException("场景模板不存在或名称重复");
+                UPDATE OR IGNORE data_generation_cases SET folder_id = ?, name = ?, description = ?,
+                    config_json = ?, updated_at = ? WHERE id = ?
+                """, folderId, title, notes, encode(config), updated, sceneId) == 0) {
+            scene(sceneId);
+            throw new IllegalArgumentException("当前目录已有同名案例");
         }
-        return new Scene(sceneId, title, notes, config, updated);
+        return new Scene(sceneId, folderId, title, notes, config, updated);
     }
 
-    public void deleteScene(long projectId, long sceneId) {
-        if (jdbc.update("DELETE FROM data_generation_scenes WHERE project_id = ? AND id = ?", projectId, sceneId) == 0) {
-            throw new NotFoundException("场景模板不存在");
+    public void deleteScene(long sceneId) {
+        if (jdbc.update("DELETE FROM data_generation_cases WHERE id = ?", sceneId) == 0) {
+            throw new NotFoundException("案例不存在");
         }
     }
 

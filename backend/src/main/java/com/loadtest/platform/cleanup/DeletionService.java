@@ -69,7 +69,6 @@ public class DeletionService {
         }
         jdbc.update("DELETE FROM data_generation_jobs WHERE project_id = ?", projectId);
         jdbc.update("DELETE FROM data_generation_templates WHERE project_id = ?", projectId);
-        jdbc.update("DELETE FROM data_generation_scenes WHERE project_id = ?", projectId);
         deleteReportsByProject(projectId);
         for (TestResult result : resultsByProject(projectId)) {
             deleteResult(result.getId());

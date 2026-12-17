@@ -771,7 +771,30 @@ class DataGenerationControllerTest {
     }
 
     @Test
-    void scenesAreProjectScopedSnapshotsAndCanBeReusedAfterSourceDeletion() throws Exception {
+    void managesCaseConfigurationWithoutProjectOrDatabase() throws Exception {
+        String cases = "/api/data-generation/scenes";
+        var body = Map.of("name", "独立案例", "config", spec(7777, 10, 2, 8));
+        var created = postData(cases, body);
+        assertThat(created.has("projectId")).isFalse();
+        String path = cases + "/" + created.path("id").asLong();
+        mvc.perform(get(path)).andExpect(status().isOk()).andExpect(jsonPath("$.data.config.databaseId").value(7777));
+        mvc.perform(post(cases).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body)))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("当前目录已有同名案例"));
+        var invalid = (ObjectNode) json.valueToTree(body);
+        ((ObjectNode) invalid.at("/config/tables/0/rules/0")).put("column", "");
+        mvc.perform(put(path).contentType(MediaType.APPLICATION_JSON).content(invalid.toString()))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("第 1 张样本表的第 1 条字段规则，请填写字段名"));
+        mvc.perform(put(path).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(
+                        Map.of("name", "修改案例", "description", "修改主键规则", "config", spec(8888, 20, 5, 9)))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.name").value("修改案例"));
+        mvc.perform(get(path)).andExpect(jsonPath("$.data.config.tables[0].rules[1].digits").value(9))
+                .andExpect(jsonPath("$.data.config.count").value(20));
+        mvc.perform(delete(path)).andExpect(status().isOk());
+        mvc.perform(get(path)).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void globalCasesAreVisibleAcrossProjectsAndIndependentOfSourceTransactions() throws Exception {
         Fixture project = sample();
         Fixture other = sample();
         long id = postData(project.api() + "/templates", spec(project.databaseId(), 5, 2, 8)).path("id").asLong();
@@ -780,12 +803,16 @@ class DataGenerationControllerTest {
         long sceneId = scene.path("id").asLong();
         mvc.perform(post(project.api() + "/scenes").contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(body))).andExpect(status().isBadRequest());
-        mvc.perform(get(other.api() + "/scenes")).andExpect(jsonPath("$.data.length()").value(0));
+        mvc.perform(get(other.api() + "/scenes")).andExpect(jsonPath("$.data[0].id").value(sceneId));
+        mvc.perform(get("/api/data-generation/scenes")).andExpect(jsonPath("$.data[0].name").value("申请场景"));
+        var referenced = postData(other.api() + "/templates/import", Map.of("version", 1,
+                "configs", List.of(scene.path("config")), "bindings", Map.of("1", other.databaseId())));
+        assertThat(referenced.at("/0/config/databaseId").asLong()).isEqualTo(other.databaseId());
+        mvc.perform(get(other.api() + "/jobs")).andExpect(jsonPath("$.data.length()").value(0));
         mvc.perform(post(other.api() + "/scenes").contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(body))).andExpect(status().isNotFound());
-        mvc.perform(delete(other.api() + "/scenes/" + sceneId)).andExpect(status().isNotFound());
         mvc.perform(put(other.api() + "/scenes/" + sceneId).contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(Map.of("name", "其他项目")))).andExpect(status().isNotFound());
+                        .content(json.writeValueAsString(Map.of("name", "跨项目修改")))).andExpect(status().isOk());
         mvc.perform(put(project.api() + "/templates/" + id).contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(spec(project.databaseId(), 1000, 5, 8))))
                 .andExpect(status().isOk());
@@ -798,9 +825,41 @@ class DataGenerationControllerTest {
         var copied = postData(project.api() + "/templates/import", Map.of("version", 1,
                 "configs", List.of(scene.path("config")), "bindings", Map.of("1", project.databaseId())));
         assertThat(copied.at("/0/id").asLong()).isNotEqualTo(id);
-        mvc.perform(delete(project.api() + "/scenes/" + sceneId)).andExpect(status().isOk());
+        mvc.perform(delete("/api/data-generation/scenes/" + sceneId)).andExpect(status().isOk());
         mvc.perform(get(project.api() + "/templates")).andExpect(jsonPath("$.data.length()").value(1));
         mvc.perform(get(project.api() + "/jobs")).andExpect(jsonPath("$.data.length()").value(0));
+    }
+
+    @Test
+    void maintainsCaseHierarchyWithoutCyclesOrLosingCases() throws Exception {
+        String folders = "/api/data-generation/folders";
+        long root = postData(folders, Map.of("name", "企业客户")).path("id").asLong();
+        long child = postData(folders, Map.of("name", "开户", "parentId", root)).path("id").asLong();
+        long leaf = postData(folders, Map.of("name", "工作流", "parentId", child)).path("id").asLong();
+        mvc.perform(get(folders)).andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(3));
+        mvc.perform(post(folders).contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("name", "开户", "parentId", root))))
+                .andExpect(status().isBadRequest());
+        mvc.perform(put(folders + "/" + root).contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("name", "企业", "parentId", leaf))))
+                .andExpect(status().isBadRequest());
+        mvc.perform(delete(folders + "/" + root)).andExpect(status().isBadRequest());
+        mvc.perform(put(folders + "/" + leaf).contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("name", "流程", "parentId", root))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.parentId").value(root));
+        Fixture source = sample();
+        long id = postData(source.api() + "/templates", spec(source.databaseId(), 3, 1, 8)).path("id").asLong();
+        var scene = postData(source.api() + "/scenes", Map.of("name", "测试案例", "templateId", id, "folderId", leaf));
+        long sceneId = scene.path("id").asLong();
+        mvc.perform(get("/api/data-generation/scenes")).andExpect(jsonPath("$.data[0].folderId").value(leaf));
+        mvc.perform(delete(folders + "/" + leaf)).andExpect(status().isBadRequest());
+        mvc.perform(put(source.api() + "/scenes/" + sceneId).contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("name", "测试案例", "folderId", child))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.folderId").value(child));
+        mvc.perform(delete(folders + "/" + leaf)).andExpect(status().isOk());
+        mvc.perform(delete(source.api() + "/scenes/" + sceneId)).andExpect(status().isOk());
+        mvc.perform(delete(folders + "/" + child)).andExpect(status().isOk());
+        mvc.perform(delete(folders + "/" + root)).andExpect(status().isOk());
     }
 
     @Test

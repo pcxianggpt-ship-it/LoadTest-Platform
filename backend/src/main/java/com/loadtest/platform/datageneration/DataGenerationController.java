@@ -10,19 +10,13 @@ import jakarta.validation.constraints.Size;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.http.converter.HttpMessageNotReadableException;
-import org.springframework.validation.FieldError;
-import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.DeleteMapping;
-import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -30,49 +24,14 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequiredArgsConstructor
 @RequestMapping("/api/projects/{projectId}/data-generation")
 public class DataGenerationController {
-    private static final Pattern IMPORT_FIELD = Pattern.compile("configs\\[(\\d+)](?:\\.(.*))?");
-    private static final Pattern TABLE_FIELD = Pattern.compile("tables\\[(\\d+)](?:\\.(rules|links)\\[(\\d+)])?(?:\\..*)?");
     private final DataGenerationService generation;
     private final ParameterExportService parameters;
-
-    @ExceptionHandler(HttpMessageNotReadableException.class)
-    @ResponseStatus(HttpStatus.BAD_REQUEST)
-    public ApiResponse<Void> invalidFormat() {
-        return ApiResponse.error("造数配置格式无效，请检查字段类型和数值范围");
-    }
-
-    @ExceptionHandler(MethodArgumentNotValidException.class)
-    @ResponseStatus(HttpStatus.BAD_REQUEST)
-    public ApiResponse<Void> invalidConfiguration(MethodArgumentNotValidException exception) {
-        FieldError error = exception.getBindingResult().getFieldError();
-        if (error == null || error.getDefaultMessage() == null) {
-            return ApiResponse.error("请检查交易造数配置中的必填项");
-        }
-        String path = error.getField().replaceFirst("^config[.]", "");
-        var imported = IMPORT_FIELD.matcher(path);
-        String prefix = "";
-        if (imported.matches()) {
-            prefix = "第 " + (Integer.parseInt(imported.group(1)) + 1) + " 条交易，";
-            path = imported.group(2) == null ? "" : imported.group(2);
-        }
-        var field = TABLE_FIELD.matcher(path);
-        if (!field.matches()) {
-            return ApiResponse.error(prefix + error.getDefaultMessage());
-        }
-        String location = prefix + "第 " + (Integer.parseInt(field.group(1)) + 1) + " 张样本表";
-        if (field.group(2) != null) {
-            String kind = field.group(2).equals("rules") ? "字段规则" : "表关联";
-            location += "的第 " + (Integer.parseInt(field.group(3)) + 1) + " 条" + kind;
-        }
-        return ApiResponse.error(location + "，" + error.getDefaultMessage());
-    }
 
     public record ParameterRequest(@NotNull(message = "请选择业务数据源") Long databaseId,
                                    @NotBlank(message = "请填写查询 SQL") @Size(max = 65536, message = "SQL 过长") String sql) {}
@@ -132,9 +91,9 @@ public class DataGenerationController {
     public record ImportRequest(int version,
                                 @NotEmpty(message = "配置文件中没有交易") List<@NotNull(message = "请填写交易配置") @Valid GenerationSpec> configs,
                                 @NotEmpty(message = "请选择目标数据源") Map<Long, Long> bindings) {}
-    public record SceneRequest(Long templateId,
-                               @NotBlank(message = "请填写场景名称") @Size(max = 120, message = "场景名称最多 120 个字符") String name,
-                               @Size(max = 1000, message = "场景说明最多 1000 个字符") String description) {}
+    public record SceneRequest(Long templateId, Long folderId,
+                               @NotBlank(message = "请填写案例名称") @Size(max = 120, message = "案例名称最多 120 个字符") String name,
+                               @Size(max = 1000, message = "案例说明最多 1000 个字符") String description) {}
 
     @PostMapping("/templates/export")
     public ApiResponse<DataGenerationService.Archive> exportTemplates(@PathVariable long projectId,
@@ -149,25 +108,27 @@ public class DataGenerationController {
     }
 
     @GetMapping("/scenes")
-    public ApiResponse<List<DataGenerationService.Scene>> scenes(@PathVariable long projectId) {
-        return ApiResponse.ok(generation.scenes(projectId));
+    public ApiResponse<List<DataGenerationService.Scene>> scenes() {
+        return ApiResponse.ok(generation.scenes());
     }
 
     @PostMapping("/scenes")
     public ApiResponse<DataGenerationService.Scene> createScene(@PathVariable long projectId,
                                                                 @Valid @RequestBody SceneRequest request) {
-        return ApiResponse.ok(generation.saveScene(projectId, null, request.templateId(), request.name(), request.description()));
+        return ApiResponse.ok(generation.saveFromTemplate(projectId, null, request.templateId(),
+                request.folderId(), request.name(), request.description()));
     }
 
     @PutMapping("/scenes/{id}")
     public ApiResponse<DataGenerationService.Scene> updateScene(@PathVariable long projectId, @PathVariable long id,
                                                                 @Valid @RequestBody SceneRequest request) {
-        return ApiResponse.ok(generation.saveScene(projectId, id, request.templateId(), request.name(), request.description()));
+        return ApiResponse.ok(generation.saveFromTemplate(projectId, id, request.templateId(),
+                request.folderId(), request.name(), request.description()));
     }
 
     @DeleteMapping("/scenes/{id}")
-    public ApiResponse<Void> deleteScene(@PathVariable long projectId, @PathVariable long id) {
-        generation.deleteScene(projectId, id);
+    public ApiResponse<Void> deleteScene(@PathVariable long id) {
+        generation.deleteScene(id);
         return ApiResponse.ok(null);
     }
 
