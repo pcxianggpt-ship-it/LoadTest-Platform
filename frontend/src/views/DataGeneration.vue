@@ -78,10 +78,11 @@ const pageTitle = computed(() => {
   if (isParameters.value) return "参数化文件";
   return detailId.value === "new" ? "新增交易造数配置" : detailId.value ? "交易造数详情" : "数据配置";
 });
+const DEFAULT_BATCH_SIZE = 2000;
 const form = reactive({
   name: "",
   transactionCode: "",
-  batchSize: 500,
+  batchSize: DEFAULT_BATCH_SIZE,
   groups: [] as DraftGroup[],
   sharedFields: [] as DraftRule[],
 });
@@ -269,7 +270,7 @@ function reset() {
   inspection.value = [];
   form.name = "";
   form.transactionCode = "";
-  form.batchSize = 500;
+  form.batchSize = DEFAULT_BATCH_SIZE;
   form.groups = [newGroup()];
   selectTable(form.groups[0], 0);
   form.sharedFields = [];
