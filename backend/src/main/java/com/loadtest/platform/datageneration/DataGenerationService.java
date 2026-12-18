@@ -13,7 +13,9 @@ import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Properties;
 import java.util.function.LongUnaryOperator;
 import java.util.stream.Collectors;
 import java.util.concurrent.ExecutorService;
@@ -612,13 +614,25 @@ public class DataGenerationService {
         }
     }
 
+    static Properties connectionOptions(String jdbcUrl, boolean writing) {
+        Properties options = new Properties();
+        if (!writing) {
+            return options;
+        }
+        String url = jdbcUrl.toLowerCase(Locale.ROOT);
+        if (url.startsWith("jdbc:mysql:") && !url.contains("rewritebatchedstatements")) {
+            options.setProperty("rewriteBatchedStatements", "true");
+        }
+        return options;
+    }
+
     private static final class Connections implements AutoCloseable {
         private final Map<Long, GenerationEngine.Target> byId = new LinkedHashMap<>();
 
         void open(Map<Long, BusinessDatabase> sources, boolean writing) throws SQLException {
             for (BusinessDatabase source : sources.values()) {
                 try {
-                    Connection connection = BusinessDatabaseService.open(source);
+                    Connection connection = BusinessDatabaseService.open(source, connectionOptions(source.getJdbcUrl(), writing));
                     byId.put(source.getId(), new GenerationEngine.Target(source.getName(), connection));
                     if (writing && !connection.getMetaData().supportsTransactions()) {
                         throw new SQLException("目标数据源需要支持事务");
